@@ -419,14 +419,12 @@ void Refresh(Player* player)
                 state.blessed = ally->GetGUID();
                 break;
             }
-    if (!player->IsAlive())
-        state.healthyAbove80 = false;
-    else if (player->GetHealthPct() > 80)
-        state.healthyAbove80 = true;
-    else if (player->GetHealthPct() <= 75)
-        state.healthyAbove80 = false;
-    bool healthy = state.healthyAbove80;
-    for (auto [talent, helper] : {std::pair(Fortuitous, FortuitousHelper), std::pair(704585u, 707769u),
+    //By leewheel 20261203 合并上游 df0839a6fa：改为直接查询原生光环状态 28（血量高于 80%）。
+    // 上游说明：这些 helper 需要 caster aura state 28，Unit::ModifyAuraState 在状态变化时会自行
+    // 启停其效果；因此只在状态置位时应用，避免状态变化后效果被二次应用。
+    // 本地原有的 healthyAbove80 滞后判断（>80 置位、<=75 清除）由原生状态取代。
+    bool healthy = player->IsAlive() && player->HasAuraState(AURA_STATE_HEALTH_ABOVE_80_PERCENT);
+    for (auto [talent, helper] : {std::pair(561328u, 561396u), std::pair(704585u, 707769u),
                                 std::pair(805267u, 807876u), std::pair(300314u, 301341u)})
         KeepHelper(player, helper, healthy && player->HasAura(talent));
     bool day = player->IsAlive() && Daytime();

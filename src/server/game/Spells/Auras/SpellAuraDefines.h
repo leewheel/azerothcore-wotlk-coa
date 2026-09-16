@@ -476,11 +476,15 @@ enum AscensionConditionalCombatModifier
     ASCENSION_CONDITIONAL_IGNORE_ARMOR
 };
 
+//By leewheel 20261203 合并上游 df0839a6fa：上游把这两个本地数值收编进共享的
+// AURA_STATE_HEALTH_ABOVE_80_PERCENT(28) 与 AURA_STATE_*，但本仓 AscensionChronomancerTalents
+// 与 AscensionConditionalCombat 仍在引用这两个符号，故保留本枚举作为语义别名（数值与共享枚举一致）。
 enum AscensionConditionalTargetState
 {
     ASCENSION_TARGET_SLOWED = 26,
     ASCENSION_TARGET_HEALTH_ABOVE_80_PERCENT = 28
 };
+//End By leewheel
 
 enum AuraObjectType
 {

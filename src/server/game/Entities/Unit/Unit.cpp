@@ -843,7 +843,8 @@ void Unit::Update(uint32 p_time)
     ModifyAuraState(AURA_STATE_HEALTHLESS_20_PERCENT, IsAlive() ? HealthBelowPct(20) : false);
     ModifyAuraState(AURA_STATE_HEALTHLESS_35_PERCENT, IsAlive() ? HealthBelowPct(35) : false);
     ModifyAuraState(AURA_STATE_HEALTH_ABOVE_75_PERCENT, IsAlive() ? HealthAbovePct(75) : false);
-    ModifyAuraState(AuraStateType(ASCENSION_TARGET_HEALTH_ABOVE_80_PERCENT), IsAlive() ? HealthAbovePct(80) : false);
+    //By leewheel 20261203 合并上游 df0839a6fa：改用共享枚举 AURA_STATE_HEALTH_ABOVE_80_PERCENT(28)
+    ModifyAuraState(AURA_STATE_HEALTH_ABOVE_80_PERCENT, IsAlive() ? HealthAbovePct(80) : false);
 
     UpdateSplineMovement(p_time);
     GetMotionMaster()->UpdateMotion(p_time);
@@ -4490,7 +4491,7 @@ bool Unit::HasAscensionConditionalCombatState(int32 state) const
             return maximum && health < maximum * 35;
         case AURA_STATE_HEALTH_ABOVE_75_PERCENT:
             return maximum && health > maximum * 75;
-        case ASCENSION_TARGET_HEALTH_ABOVE_80_PERCENT:
+        case AURA_STATE_HEALTH_ABOVE_80_PERCENT:
             return maximum && health > maximum * 80;
         case AURA_STATE_FROZEN:
             return HasAuraState(AURA_STATE_FROZEN);
