@@ -2060,7 +2060,8 @@ void Player::Regenerate(Powers power)
     // Mana regen calculated in Player::UpdateManaRegen(), energy regen calculated in Player::UpdateEnergyRegen()
     if (power != POWER_MANA && power != POWER_ENERGY)
     {
-        addvalue *= GetTotalAuraMultiplierByMiscValue(SPELL_AURA_MOD_POWER_REGEN_PERCENT, power);
+        if (addvalue > 0.0f)
+            addvalue *= GetTotalAuraMultiplierByMiscValue(SPELL_AURA_MOD_POWER_REGEN_PERCENT, power);
 
         // Butchery requires combat for this effect
         if (power != POWER_RUNIC_POWER || IsInCombat())
@@ -7250,6 +7251,7 @@ void Player::_ApplyItemBonuses(ItemTemplate const* proto, uint8 slot, bool apply
                 HandleStatFlatModifier(UNIT_MOD_MANA, BASE_VALUE, float(val), apply);
                 break;
             case ITEM_MOD_HEALTH:                           // modify HP
+                m_ascensionGearHealth += apply ? val : -val;
                 HandleStatFlatModifier(UNIT_MOD_HEALTH, BASE_VALUE, float(val), apply);
                 break;
             case ITEM_MOD_AGILITY:                          // modify agility
@@ -7269,6 +7271,7 @@ void Player::_ApplyItemBonuses(ItemTemplate const* proto, uint8 slot, bool apply
                 UpdateStatBuffMod(STAT_SPIRIT);
                 break;
             case ITEM_MOD_STAMINA:                          //modify stamina
+                m_ascensionGearHealth += apply ? val * 10 : -val * 10;
                 HandleStatFlatModifier(UNIT_MOD_STAT_STAMINA, BASE_VALUE, float(val), apply);
                 UpdateStatBuffMod(STAT_STAMINA);
                 break;
@@ -7439,12 +7442,17 @@ void Player::_ApplyItemBonuses(ItemTemplate const* proto, uint8 slot, bool apply
         // including heirloom scaling and durability-driven removal/reapplication.
         if (modType == BASE_VALUE && proto->SubClass < MAX_ITEM_SUBCLASS_ARMOR)
             m_itemArmorBySubclass[proto->SubClass] += apply ? float(armor) : -float(armor);
+        else
+            m_ascensionGearBonusArmor += apply ? int32(armor) : -int32(armor);
         HandleStatFlatModifier(UNIT_MOD_ARMOR, modType, float(armor), apply);
     }
 
     // Add armor bonus from ArmorDamageModifier if > 0
     if (proto->ArmorDamageModifier > 0 && sScriptMgr->OnPlayerCanArmorDamageModifier(this))
+    {
+        m_ascensionGearBonusArmor += apply ? int32(armorDamageModifierBonus) : -int32(armorDamageModifierBonus);
         HandleStatFlatModifier(UNIT_MOD_ARMOR, TOTAL_VALUE, float(armorDamageModifierBonus), apply);
+    }
 
     if (proto->Block)
         HandleBaseModFlatValue(SHIELD_BLOCK_VALUE, float(proto->Block), apply);
@@ -12066,11 +12074,21 @@ void Player::ModifySpellCooldown(uint32 spellId, int32 cooldown)
     if (itr == m_spellCooldowns.end())
         return;
 
+    uint32 const now = GameTime::GetGameTimeMS().count();
+    if (cooldown < 0)
+    {
+        uint64 const reduction = uint64(-int64(cooldown));
+        if (itr->second.end <= now || uint64(itr->second.end - now) <= reduction)
+        {
+            RemoveSpellCooldown(spellId, true);
+            return;
+        }
+    }
+
     itr->second.end += cooldown;
 
     if (cooldown > 0)
     {
-        uint32 const now = GameTime::GetGameTimeMS().count();
         WorldPacket data;
         BuildCooldownPacket(data, SPELL_COOLDOWN_FLAG_NONE, spellId, itr->second.end > now ? itr->second.end - now : 0);
         SendDirectMessage(&data);
@@ -12219,7 +12237,7 @@ void Player::CorrectMetaGemEnchants(uint8 exceptslot, bool apply)
                 {
                     // ignore item gem conditions
                     //if state changed, (dis)apply enchant
-                    ApplyEnchantment(pItem, EnchantmentSlot(enchant_slot), !wasactive, true, true);
+                    ApplyEnchantmentInternal(pItem, EnchantmentSlot(enchant_slot), !wasactive, true, true, false);
                 }
             }
         }

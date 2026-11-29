@@ -18,8 +18,8 @@ CASTER_SCOPED_METRICS = {'spell_heal_count', 'spell_heal_total', 'spell_effectiv
 CASTER_ENTRY_METRICS = {'spell_heal_count', 'spell_heal_total', 'spell_effective_heal_total'}
 CONTROL_LABEL = 'timed no-cast control'
 EXPIRE_LABEL = 'let the first effect fully expire'
-KEYS = {'allies', 'ally_health', 'ally_casts', 'control_wait', 'arms', 'ratios', 'reach_source', 'ally_attacks',
-        'ally_strikes', 'ally_class', 'ally_power'}
+KEYS = {'allies', 'ally_health', 'ally_casts', 'control_wait', 'arms', 'ratios', 'sorted_ratios', 'reach_source',
+        'ally_attacks', 'ally_strikes', 'ally_class', 'ally_power', 'ally_auras'}
 MAX_POWERS = 7
 ALLY_ATTACK_KEYS = {'spell', 'power', 'source'}
 ALLY_ATTACK_SETTLE_MS = 2000
@@ -31,6 +31,7 @@ JUDGED_ARM_KEYS = ('before_expected', 'expected', 'tolerance')
 RATIO_ONLY_ARM_KEYS = ARM_KEYS - set(JUDGED_ARM_KEYS) - {'precondition'} | {'count_metric'}
 ALLY_CAST_KEYS = {'spell', 'spell_go_per_cast', 'source'}
 RATIO_KEYS = {'numerator', 'denominator', 'expected', 'tolerance', 'source'}
+SORTED_RATIO_KEYS = {'numerators', 'denominator', 'expected', 'tolerance', 'source'}
 FLOOR_COUNT_KEY = 'floor_count'
 DISCRIMINATED_DEVIATION = 0.10
 
@@ -64,6 +65,15 @@ class Ratio:
 
 
 @dataclass(frozen=True)
+class SortedRatio:
+    numerators: tuple[int, ...]
+    denominator: int | tuple[int, ...]
+    expected: tuple[float, ...]
+    tolerance: float
+    source: str
+
+
+@dataclass(frozen=True)
 class AllyArm:
     allies: int
     ally_health: tuple[int, int] | None
@@ -78,6 +88,9 @@ class AllyArm:
     ally_strike_health: int | None = None
     ally_class: int | None = None
     ally_power: tuple[tuple[int, int], ...] = ()
+    ally_health_map: tuple[tuple[str, int, int], ...] = ()
+    ally_auras: tuple[tuple[int, int, str, str], ...] = ()
+    sorted_ratios: tuple[SortedRatio, ...] = ()
 
     @property
     def ally_ids(self) -> tuple[str, ...]:
@@ -189,6 +202,85 @@ def denominator_arms(denominator) -> tuple:
     return (denominator,)
 
 
+def parse_sorted_ratio(raw, arms: int) -> SortedRatio:
+    if not isinstance(raw, dict) or set(raw) != SORTED_RATIO_KEYS:
+        raise ValueError(f'an ally_arm sorted_ratio is {sorted(SORTED_RATIO_KEYS)}, not {raw!r}')
+    numerators = raw['numerators']
+    if (not isinstance(numerators, list) or len(numerators) < 2
+            or not all(type(index) is int and 0 <= index < arms for index in numerators)
+            or len(set(numerators)) != len(numerators)):
+        raise ValueError(f'ally_arm sorted_ratio numerators is two or more distinct arm indices below {arms}, '
+                         f'not {numerators!r}')
+    denom = raw['denominator']
+    if isinstance(denom, list):
+        if (len(denom) < 2 or not all(type(index) is int and 0 <= index < arms for index in denom)
+                or len(set(denom)) != len(denom)):
+            raise ValueError(f'ally_arm sorted_ratio denominator list is two or more distinct arm indices below '
+                             f'{arms}, not {denom!r}')
+        parsed_denom: int | tuple[int, ...] = tuple(denom)
+    elif type(denom) is int and 0 <= denom < arms:
+        parsed_denom = denom
+    else:
+        raise ValueError(f'ally_arm sorted_ratio denominator is an arm index or list below {arms}, not {denom!r}')
+    if set(numerators) & set(denominator_arms(parsed_denom)):
+        raise ValueError(f'ally_arm sorted_ratio numerators {numerators} overlap denominator {denom}')
+    expected = raw['expected']
+    if (not isinstance(expected, list) or len(expected) != len(numerators)
+            or not all(number(value) and value > 0 for value in expected)
+            or list(expected) != sorted(expected, reverse=True)):
+        raise ValueError(f'ally_arm sorted_ratio expected is {len(numerators)} descending positive numbers, '
+                         f'not {expected!r}')
+    if not number(raw['tolerance']) or raw['tolerance'] < 0 or not stated_text(raw['source']):
+        raise ValueError(f'ally_arm sorted_ratio needs tolerance >= 0 and non-empty source, not {raw!r}')
+    return SortedRatio(tuple(numerators), parsed_denom, tuple(float(value) for value in expected),
+                       float(raw['tolerance']), raw['source'])
+
+
+def parse_health_pair(raw) -> tuple[int, int]:
+    if (not isinstance(raw, list) or len(raw) != 2
+            or not all(type(value) is int for value in raw) or not 1 <= raw[0] <= raw[1]):
+        raise ValueError(f'ally_arm ally_health is [value, maximum], integers with 1 <= value <= maximum, '
+                         f'not {raw!r}')
+    return raw[0], raw[1]
+
+
+def parse_ally_health(
+    raw,
+    ally_ids: tuple[str, ...],
+) -> tuple[tuple[int, int] | None, tuple[tuple[str, int, int], ...]]:
+    if raw is None:
+        return None, ()
+    if isinstance(raw, list):
+        return parse_health_pair(raw), ()
+    if not isinstance(raw, dict) or not raw or not ally_ids:
+        raise ValueError(f'ally_arm ally_health is [value, maximum] or a non-empty map of ally ids to '
+                         f'[value, maximum], not {raw!r}')
+    unknown = sorted(set(raw) - set(ally_ids))
+    if unknown:
+        raise ValueError(f'ally_arm ally_health names unknown ally ids {unknown}, outside {list(ally_ids)}')
+    parsed = tuple((unit, *parse_health_pair(raw[unit])) for unit in ally_ids if unit in raw)
+    return None, parsed
+
+
+def parse_ally_auras(raw, ally_ids: tuple[str, ...]) -> tuple[tuple[int, int, str, str], ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not raw or not ally_ids:
+        raise ValueError(f'ally_arm ally_auras is a non-empty list of [spell, stacks, on, by] with at least one ally, '
+                         f'not {raw!r}')
+    parsed = []
+    for item in raw:
+        if (not isinstance(item, list) or len(item) != 4
+                or type(item[0]) is not int or item[0] <= 0
+                or type(item[1]) is not int or item[1] < 0
+                or not isinstance(item[2], str) or not isinstance(item[3], str)
+                or (item[2] not in ally_ids and item[3] not in ally_ids)):
+            raise ValueError(f'ally_arm ally_auras entry is [spell > 0, stacks >= 0, on, by] naming at least one ally '
+                             f'of {list(ally_ids)}, not {item!r}')
+        parsed.append((item[0], item[1], item[2], item[3]))
+    return tuple(parsed)
+
+
 def parse(raw) -> AllyArm:
     if not isinstance(raw, dict) or not raw or not set(raw) <= KEYS:
         raise ValueError(f'ally_arm is a non-empty object of {sorted(KEYS)}, not {raw!r}')
@@ -213,12 +305,11 @@ def parse(raw) -> AllyArm:
     if (attacks or 'ally_strikes' in raw) and 'control_wait' in raw:
         raise ValueError('ally_arm ally_attacks and ally_strikes add waits after the trigger, which control_wait '
                          'does not time')
-    if allies == 0 and (health is not None or casts or not raw.get('arms')):
-        raise ValueError('ally_arm allies 0 reads caster-only arms: arms, no ally_health and no ally_casts')
-    if health is not None and (not isinstance(health, list) or len(health) != 2
-                               or not all(type(value) is int for value in health) or not 1 <= health[0] <= health[1]):
-        raise ValueError(f'ally_arm ally_health is [value, maximum], integers with 1 <= value <= maximum, '
-                         f'not {health!r}')
+    if allies == 0 and (health is not None or casts or 'ally_auras' in raw or not raw.get('arms')):
+        raise ValueError('ally_arm allies 0 reads caster-only arms: arms, no ally_health, ally_auras or ally_casts')
+    ally_ids = ALLY_IDS[:allies]
+    uniform_health, health_map = parse_ally_health(health, ally_ids)
+    ally_auras = parse_ally_auras(raw.get('ally_auras'), ally_ids)
     if not isinstance(casts, list):
         raise ValueError(f'ally_arm ally_casts is a list of spell ids or stated casts, not {casts!r}')
     stated = [parse_ally_cast(cast) for cast in casts]
@@ -249,10 +340,16 @@ def parse(raw) -> AllyArm:
     ratios = raw.get('ratios', [])
     if not isinstance(ratios, list) or ('ratios' in raw and not ratios):
         raise ValueError(f'ally_arm ratios is a non-empty list, not {ratios!r}')
+    sorted_ratios = raw.get('sorted_ratios', [])
+    if not isinstance(sorted_ratios, list) or ('sorted_ratios' in raw and not sorted_ratios):
+        raise ValueError(f'ally_arm sorted_ratios is a non-empty list, not {sorted_ratios!r}')
     parsed_arms = tuple(parse_arm(arm) for arm in arms)
     parsed_ratios = tuple(parse_ratio(ratio, len(arms)) for ratio in ratios)
-    named = {index for ratio in parsed_ratios
-             for index in (ratio.numerator, *denominator_arms(ratio.denominator), ratio.floor_count)}
+    parsed_sorted_ratios = tuple(parse_sorted_ratio(ratio, len(arms)) for ratio in sorted_ratios)
+    named = ({index for ratio in parsed_ratios
+              for index in (ratio.numerator, *denominator_arms(ratio.denominator), ratio.floor_count)}
+             | {index for ratio in parsed_sorted_ratios
+                for index in (*ratio.numerators, *denominator_arms(ratio.denominator))})
     if any(index is not None and parsed_arms[index].precondition for index in named):
         raise ValueError('an ally_arm ratio names behaviour arms only, never a precondition arm')
     unnamed = [index for index, arm in enumerate(parsed_arms) if arm.ratio_only and index not in named]
@@ -264,17 +361,19 @@ def parse(raw) -> AllyArm:
     if floors:
         raise ValueError(f'ally_arm ratio floor_count {floors} names a judged arm of its own ratio: name a third arm '
                          f'that counts the events, or a ratio-only arm, whose count_metric is then used')
-    uncounted = [index for ratio in parsed_ratios if isinstance(ratio.denominator, tuple)
-                 for index in ratio.denominator if not parsed_arms[index].ratio_only]
+    uncounted = ([index for ratio in parsed_ratios if isinstance(ratio.denominator, tuple)
+                  for index in ratio.denominator if not parsed_arms[index].ratio_only]
+                 + [index for ratio in parsed_sorted_ratios if isinstance(ratio.denominator, tuple)
+                    for index in ratio.denominator if not parsed_arms[index].ratio_only])
     if uncounted:
         raise ValueError(f'ally_arm ratio denominator lists name arms {uncounted} that read no count_metric, so they '
                          f'cannot show their events landed')
-    return AllyArm(allies, tuple(health) if health is not None else None, tuple(spell for spell, _, _ in stated),
+    return AllyArm(allies, uniform_health, tuple(spell for spell, _, _ in stated),
                    'control_wait' in raw, parsed_arms,
                    tuple(dict.fromkeys(cast for cast in stated if cast[1] > 1)),
                    parsed_ratios, raw.get('reach_source', ''),
                    tuple(parse_ally_attack(attack) for attack in attacks), 'ally_strikes' in raw, strike_health,
-                   ally_class, tuple(tuple(pair) for pair in power))
+                   ally_class, tuple(tuple(pair) for pair in power), health_map, ally_auras, parsed_sorted_ratios)
 
 
 def check(spec, ally):
@@ -283,8 +382,10 @@ def check(spec, ally):
     from coverage import READBACK, STATE, metric_evidence
     from profile import CASTER
     from values import TARGET
+    from metric_delta_options.bystander import BYSTANDER_ID
     dummy = spec.select_dummy or TARGET in (spec.target, spec.measure_actor, spec.fields.get('target'))
-    units = {CASTER, *ally.ally_ids, *((TARGET,) if dummy else ())}
+    units = {CASTER, *ally.ally_ids, *((TARGET,) if dummy else ()),
+             *((BYSTANDER_ID,) if any(name == 'bystander' for name, _ in spec.options) else ())}
     reads = [(spec.measure_actor, spec.metric, spec.fields, 'its main reading')]
     for index, arm in enumerate(ally.arms):
         unknown = sorted(set(arm.actors) - units)
@@ -307,6 +408,10 @@ def check(spec, ally):
                 raise ValueError(f'{spec.spell} ally_arm arm {index} count_metric {arm.count_metric!r} needs a '
                                  f'METRIC_EVIDENCE row that is not a readback, found {counted!r}')
             reads += [(actor, arm.count_metric, arm.fields, f'arm {index} count') for actor in arm.actors]
+    for spell, _, on, by in ally.ally_auras:
+        if on not in units or by not in units:
+            raise ValueError(f'{spec.spell} ally_arm ally_auras sets {spell} on {on!r} by {by!r}, outside scenario '
+                             f'units {sorted(units)}')
     reach_check(spec, ally)
     attacked = {spell for spell, _, _ in ally.ally_attacks}
     for actor, metric, fields, read in reads:
@@ -431,6 +536,20 @@ def after_trigger_steps(spec, ally: AllyArm, after: bool) -> list[dict]:
         (ally_attack_steps(spec, ally, after) if ally.ally_attacks else [])
 
 
+def ally_aura_step(aura: tuple[int, int, str, str]) -> dict:
+    from profile import CASTER
+    spell, stacks, on, by = aura
+    return {'action': 'set_aura', 'actor': CASTER, 'spell': spell, 'stacks': stacks,
+            **({'target': on} if on != CASTER else {}), **({'caster': by} if by != on else {})}
+
+
+def attack_phase_steps(spec, ally: AllyArm, after: bool) -> list[dict]:
+    steps = [{'action': 'set_health', 'actor': unit, 'value': value, 'maximum': maximum}
+             for unit, value, maximum in ally.ally_health_map]
+    steps += [ally_aura_step(aura) for aura in ally.ally_auras]
+    return steps
+
+
 def phase_steps(spec, ally: AllyArm, after: bool) -> list[dict]:
     from profile import CASTER
     moment = 'after' if after else 'before'
@@ -447,6 +566,7 @@ def phase_steps(spec, ally: AllyArm, after: bool) -> list[dict]:
         value, maximum = ally.ally_health
         steps += [{'action': 'set_health', 'actor': unit, 'value': value, 'maximum': maximum}
                   for unit in ally.ally_ids]
+    steps += attack_phase_steps(spec, ally, after)
     steps += [{'action': 'set_power', 'actor': unit, 'power': power, 'value': value}
               for power, value in ally.ally_power for unit in ally.ally_ids]
     if ally.control_wait and not after:
@@ -549,6 +669,11 @@ def fixtures(class_file: dict, spec, ally: AllyArm, scenario: dict):
             contract += f' Each {spell} cast at {ALLY_IDS[0]} counts {count} SPELL_GO ({source}).'
     if ally.ally_health is not None:
         contract += f' Each phase sets the allies\' health to {ally.ally_health[0]} of {ally.ally_health[1]}.'
+    if ally.ally_health_map:
+        listed = ', '.join(f'{unit} to {value} of {maximum}' for unit, value, maximum in ally.ally_health_map)
+        contract += f' Each phase sets per-ally health: {listed}.'
+    if ally.ally_auras:
+        contract += f' Each phase sets ally auras {[list(aura) for aura in ally.ally_auras]} (spell, stacks, on, by).'
     for power, value in ally.ally_power:
         contract += (f' Each phase sets the allies\' power {power} to {value} ahead of the trigger (the harness '
                      f'refuses a value above the maximum).')
@@ -593,6 +718,11 @@ def fixtures(class_file: dict, spec, ally: AllyArm, scenario: dict):
             contract += (f' Its low end widens by arm {ratio.floor_count}\'s delta over arm {ratio.denominator}\'s, '
                          f'one unit per counted event truncated to an integer, and the ratio is unmeasured when the '
                          f'widened band no longer excludes {DISCRIMINATED_DEVIATION:.0%} below expected.')
+    for ratio in ally.sorted_ratios:
+        over = (f'arm {ratio.denominator}' if not isinstance(ratio.denominator, tuple)
+                else f'the sum of arms {list(ratio.denominator)}')
+        contract += (f' Sorted ratios: arms {list(ratio.numerators)} over {over}, sorted descending, expected '
+                     f'{[round(v, 4) for v in ratio.expected]} within {ratio.tolerance:g} ({ratio.source}).')
     scenario['contract'] += contract
 
 
@@ -602,6 +732,11 @@ def model(spec, ally: AllyArm) -> dict:
                           'tolerance': ratio.tolerance, 'source': ratio.source,
                           **({FLOOR_COUNT_KEY: ratio.floor_count} if ratio.floor_count is not None else {})}
                          for ratio in ally.ratios]}
+    sorted_ratios = {'sorted_ratios': [
+        {'numerators': list(ratio.numerators),
+         'denominator': ratio.denominator if not isinstance(ratio.denominator, tuple) else list(ratio.denominator),
+         'expected': list(ratio.expected), 'tolerance': ratio.tolerance, 'source': ratio.source}
+        for ratio in ally.sorted_ratios]}
     strikes = {'strike_reads': [[strike_label(spec, moment, unit, 'start'), strike_label(spec, moment, unit, 'end'),
                                  spec.strike.count] for moment in ('before', 'after') for unit in ally.ally_ids]
                } if ally.ally_strikes else {}
@@ -610,7 +745,8 @@ def model(spec, ally: AllyArm) -> dict:
                    **({'ally_class': ally.ally_class} if ally.ally_class is not None else {}),
                    **({'ally_power': [list(pair) for pair in ally.ally_power]} if ally.ally_power else {}),
                    'arms': arms,
-                   **(ratios if ally.ratios else {}), **strikes}}
+                   **(ratios if ally.ratios else {}),
+                   **(sorted_ratios if ally.sorted_ratios else {}), **strikes}}
 
 
 def arm_model(spec, index: int, arm: Arm) -> dict:
@@ -742,6 +878,30 @@ def verdict(verdict, run, ally: dict):
         texts.append(f'ally ratio arm {ratio["numerator"]} / arm {ratio["denominator"]}: {numerator:g} / '
                      f'{denominator:g} = {read} (expected {ratio["expected"]:g} {band}): '
                      f'{"ok" if held else "off"} ({ratio["source"]})')
+    for ratio in ally.get('sorted_ratios', []):
+        denominator = sum(deltas[index] for index in denominator_arms(ratio['denominator']))
+        arms = {*ratio['numerators'], *denominator_arms(ratio['denominator'])}
+        unlanded = sorted(index for index in arms & uncounted)
+        if unlanded or (not denominator and arms & {index for index, arm in enumerate(ally['arms'])
+                                                    if 'count_metric' in arm}):
+            undiscriminated = True
+            texts.append(f'ally sorted ratios arms {ratio["numerators"]} / arm {ratio["denominator"]}: unmeasured, '
+                         + (f'no event of ratio-only arm(s) {unlanded} landed' if unlanded
+                            else 'the denominator arm did not move'))
+            continue
+        if not denominator:
+            off = True
+            texts.append(f'ally sorted ratios arms {ratio["numerators"]} / arm {ratio["denominator"]}: '
+                         f'the denominator arm did not move: off ({ratio["source"]})')
+            continue
+        measured = sorted((deltas[index] / denominator for index in ratio['numerators']), reverse=True)
+        expected = ratio['expected']
+        tolerance = ratio['tolerance']
+        held = all(abs(actual - target) <= tolerance for actual, target in zip(measured, expected))
+        off = off or not held
+        texts.append(f'ally sorted ratios arms {ratio["numerators"]} / arm {ratio["denominator"]}: '
+                     f'{[round(v, 4) for v in measured]} (expected {[round(v, 4) for v in expected]} '
+                     f'within {tolerance:g}): {"ok" if held else "off"} ({ratio["source"]})')
     explanation = '; '.join([verdict.explanation, *texts])
     status = 'alert' if off else 'unmeasured' if undiscriminated else verdict.status
     return replace(verdict, status=status, explanation=explanation)

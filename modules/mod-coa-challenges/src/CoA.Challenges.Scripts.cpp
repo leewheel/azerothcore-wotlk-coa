@@ -1103,18 +1103,25 @@ namespace CoAChallenges
     // Only the server mails a character to itself (the client cannot): the welcome
     // Elite Warchest, the part of its contents that did not fit in the bags, and
     // Customer Support mail sent with .send items from the console.
-    // Three more senders are exempt: the Postmaster (items returned to the character),
-    // the Recruit-A-Friend reward mail, and Customer Support mail from a game master's
-    // character. Only a game master's mail carries GM stationery with a character as
-    // sender: MailSender(Player*) sets it from IsGameMaster and the client cannot choose
-    // it. Other sender-less GM-stationery mail (boss loot, item recovery) stays blocked.
+    // More senders are exempt: the Postmaster (items returned to the character), the
+    // Recruit-A-Friend reward mail, the Item Recovery and Worldforged refund mail (the
+    // character's own items, which Ascension delivered straight to the bags), and
+    // Customer Support mail from a game master's character. Only a game master's mail
+    // carries GM stationery with a character as sender: MailSender(Player*) sets it from
+    // IsGameMaster and the client cannot choose it. Other sender-less GM-stationery mail
+    // (boss loot, challenge rewards) stays blocked.
     // The warchest has no binding, so a copy mailed by another character is not exempt.
-    bool IsRecruitAFriendRewardMail(Mail const& mail)
+    bool IsServiceMail(Mail const& mail)
     {
         //By leewheel 20261108 标题已汉化，历史邮件仍是英文标题：两种都认，避免老邮件被当成玩家邮件而领不出
         return mail.IsSentByPlayer() && mail.sender == 0 && mail.stationery == MAIL_STATIONERY_GM
             && (mail.subject == RECRUIT_A_FRIEND_REWARD_MAIL_SUBJECT
-                || mail.subject == RECRUIT_A_FRIEND_REWARD_MAIL_SUBJECT_LEGACY);
+                || mail.subject == RECRUIT_A_FRIEND_REWARD_MAIL_SUBJECT_LEGACY
+                //By leewheel 20261129 上游新增的两类服务器邮件，同样认新中文与历史英文两种标题
+                || mail.subject == ITEM_RECOVERY_MAIL_SUBJECT
+                || mail.subject == ITEM_RECOVERY_MAIL_SUBJECT_LEGACY
+                || mail.subject == WORLDFORGED_REFUND_MAIL_SUBJECT
+                || mail.subject == WORLDFORGED_REFUND_MAIL_SUBJECT_LEGACY);
         //End By leewheel
     }
 
@@ -1130,7 +1137,7 @@ namespace CoAChallenges
             return true;
         if (mail && mail->messageType == MAIL_CREATURE && mail->sender == PostmasterEntry)
             return true;
-        if (mail && (IsRecruitAFriendRewardMail(*mail) || IsGameMasterMail(*mail)))
+        if (mail && (IsServiceMail(*mail) || IsGameMasterMail(*mail)))
             return true;
         return itemEntry != EliteWarchestItem && IsMailExemptItem(itemEntry);
     }

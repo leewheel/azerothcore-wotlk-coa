@@ -35,6 +35,7 @@ void AddSC_AscensionAetherialReliquary();
 void AddSC_CoAProbeRelay();
 void AddSC_AscensionCustomClassFallback();  // 自定义职业的原型职业映射 //By leewheel 2026年10月31日
 void AddSC_CoAChatLog();
+void AddSC_CoAPortablePartyPlatter();
 void AddSC_AscensionItemScaling();
 void AddSC_AscensionNativeItemScaling();
 void AddSC_AscensionQuestScaling();
@@ -395,6 +396,7 @@ void AddSC_AscensionRangerTalents();
 void AddSC_AscensionRangerFlowers();
 void AddSC_AscensionDeadminesBosses();
 void AddSC_AscensionRangerPetalkeeper();
+void AddSC_AscensionPetItemAuras();
 void AddSC_AscensionRangerFalconstrike();
 void AddSC_AscensionRangerArchery();
 void AddSC_AscensionChronomancerTalents();
@@ -440,6 +442,7 @@ void AddSC_AscensionReaperTalentProcs();
 void AddSC_AscensionPersonalBank();
 void AddSC_AscensionWisdomball();
 void AddSC_AscensionBloodmageTalents();
+void AddSC_AscensionBloodmageInfuse();
 void AddSC_AscensionBloodmageVitality();
 void AddSC_AscensionTankStanceCritReduction();
 void AddSC_AscensionBattleResurrection();
@@ -481,11 +484,13 @@ void AddSC_AscensionDailyLogin();
 void AddSC_AscensionClassBundleStore();
 void AddSC_AscensionHeirloomWeaponStore();
 void AddSC_AscensionRealmLevelPurchase();
+void AddSC_CoAEconomyLog();
 void AddSC_AscensionLfgObjective();
 void AddSC_AscensionBushcraft();
 void AddSC_AscensionVoidPortal();
 void AddSC_AscensionWoollyPride();
 void AddSC_AscensionIdleGaze();
+void AddSC_AscensionDamageShields();
 
 void AddSC_XPHotspots();
 
@@ -707,6 +712,7 @@ void AddCoAScripts()
     AddSC_AscensionRangerFlowers();
     AddSC_AscensionDeadminesBosses();
     AddSC_AscensionRangerPetalkeeper();
+    AddSC_AscensionPetItemAuras();
     AddSC_AscensionRangerFalconstrike();
     AddSC_AscensionRangerArchery();
     AddSC_AscensionChronomancerTalents();
@@ -896,6 +902,7 @@ void AddCoAScripts()
     AddSC_CoAProbeRelay();
     AddSC_AscensionCustomClassFallback();
     AddSC_CoAChatLog();
+    AddSC_CoAPortablePartyPlatter();
     AddSC_AscensionItemScaling();
     AddSC_AscensionNativeItemScaling();
     AddSC_AscensionQuestScaling();
@@ -922,6 +929,7 @@ void AddCoAScripts()
     AddSC_AscensionAdventureModeRandomAggro();
     AddSC_AscensionDungeonRelease();
     AddSC_AscensionBattlegroundCatchUp();
+    AddSC_AscensionBloodmageInfuse();
     AddSC_AscensionBattlegroundSpiritQueue();
     AddSC_CoABattlegroundRewards();
     AddSC_AscensionRaidRelease();
@@ -969,9 +977,11 @@ void AddCoAScripts()
     AddSC_AscensionClassBundleStore();
     AddSC_AscensionHeirloomWeaponStore();
     AddSC_AscensionRealmLevelPurchase();
+    AddSC_CoAEconomyLog();
     AddSC_AscensionLfgObjective();
     AddSC_AscensionBushcraft();
     AddSC_AscensionVoidPortal();
     AddSC_AscensionWoollyPride();
     AddSC_AscensionIdleGaze();
+    AddSC_AscensionDamageShields();
 }

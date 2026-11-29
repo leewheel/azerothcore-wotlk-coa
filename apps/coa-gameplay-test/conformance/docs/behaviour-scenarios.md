@@ -2067,6 +2067,18 @@ the one 3 yd behind never.
   blocked attempt comes before any attack; the allowed one after Evasion 26669, one engaging swing interval and 6000 ms
   of the attacker's swings (the dodges are read). The attempts set no caster aura. Sacred Swing 572769 with Keeping the
   Oath 92109: 22 before, 0 after.
+- `cast_condition` `condition: "out_of_combat"` (ADR 1321; optional `target` `'caster'`/`'dummy'` and optional `corpse`
+  `{entry, health, distance, kill_spell}`) verifies `SPELL_ATTR0_NOT_IN_COMBAT_ONLY_PEACEFUL` (`0x10000000`) on non-resurrect
+  spells ("Cannot be used in combat."). The out-of-combat arm runs first (`combat == 0`, `cast_failure == 0`), cancels
+  `spell`'s aura and waits `max(GCD_WAIT_MS, duration_ms + CAST_MARGIN_MS)` for channeled spells (`5500 ms` on Blood Feast
+  `706605`) or `GCD_WAIT_MS` otherwise, then attacks the dummy (`combat == 1`) and attempts `spell` again expecting
+  `SPELL_FAILED_AFFECTING_COMBAT` (`1`) before `stop_attack`. Each expectation carries `priming_void` on its `combat`
+  measurement so an arm that never reached the expected combat state is judged `unmeasured` rather than `ok` or `alert`.
+  Likewise, `metric_delta` `attack_swings` with `gate_cast: true` on a `SPELL_ATTR0_NOT_IN_COMBAT_ONLY_PEACEFUL`
+  `gate_spell` casts `gate_spell` first while out of combat (`after`), cancels its aura, and then swings without it
+  (`before`) using a symmetric `swing_interval + CAST_MARGIN_MS` (`500 ms`) window (refusing `forced_chance`,
+  `expected_gain`, and `expected_ratio` because `after` precedes `before`).
+  Bloodmage: Moon Gaze 562723 and Blood Feast 706605.
 - `script_hit` `receiver: "caster"` reads a heal the script casts on the caster (a damage hit on the caster is refused);
   `model_auras` names auras the treatment casts put on the caster, which the hit model then counts among its modifiers
   (they must be cast by the entry), and `unresisted: true` drops the resistance mitigation for a hit that ignores it.
@@ -2291,6 +2303,8 @@ every module imports, names its kind and has a test file); its page is `docs/kin
   0594)
 - [`npc_repair`](kinds/npc_repair.md): repair at an owned creature through the real repair handler, per requester (ADR
   0384)
+- [`offensive_dispel_resist_rate`](kinds/offensive_dispel_resist_rate.md): survival rate of a positive Magic buff on the
+  caster or a grouped ally under enemy dispels through `Aura::CalcDispelChance` (ADR 1294, provisional)
 - [`parried_restore`](kinds/parried_restore.md): a restore of a percent of the missing health and Rage per
   parried swing, one swing per cycle at a set state (ADR 0801; judged window ADR 0850)
 - [`power_term_direction`](kinds/power_term_direction.md): the direction of a power term without a figure, from four
@@ -2301,6 +2315,9 @@ every module imports, names its kind and has a test file); its page is `docs/kin
   ends (ADR 0543, ADR 0546, ADR 0570)
 - [`pick_effect`](kinds/pick_effect.md): each aura of a random pick, read for its stated change in the trials of a
   real cast that left it and for no change in the others (ADR 1163, provisional)
+- [`portal_single_cast`](kinds/portal_single_cast.md): per-summon exact single direct cast from an allowed set and
+  post-cast despawn strictly before summon lifetime, with direct/channeled despawn branching and optional rolled feed
+  (ADR 1296, provisional)
 - [`radius_edge`](kinds/radius_edge.md): an area radius bracketed by dummies 0.5 yd inside and beyond its edge (ADR
   0592)
 - [`shot_ramp`](kinds/shot_ramp.md): each shot of a chained channel against its first, by the stacks the earlier
@@ -2349,6 +2366,9 @@ Options with a module:
 - [`attack_power_arms`](metric_delta_options/attack_power_arms.md): a control and a learned arm read again at a
   higher attack power (a fixture aura, its gain read), the learned gain positive and strictly larger at the higher
   attack power, no coefficient (ADR 1284, provisional)
+- [`stat_arms`](metric_delta_options/stat_arms.md): direction-only strict monotonicity over three or more measured stat
+  values with an unrelated-stat control in `passive` or `active_recast` mode, forbidding any expected figure (ADR 1295,
+  provisional)
 - [`stack_feed`](metric_delta_options/stack_feed.md): a stack cap fed by chance, judged over repeated trials polled
   after every feed cast, a trial without cap + 1 applications inside the duration void (ADR 1249, provisional)
 - [`after_gate_cast`](metric_delta_options/after_gate_cast.md): a real cast of the gate at the caster at the start of
@@ -2479,3 +2499,7 @@ Options with a module:
 - [`uncritical_casts`](metric_delta_options/uncritical_casts.md): the treatment cast repeated, each cast whose
   recorded damage event is critical dropped, the rest judged one by one, below a stated minimum unmeasured (ADR 1288,
   provisional)
+- `single_target` (`target_entry`, `cast_power`, ADR 1328): optional hostile-target mode for `SPELL_ATTR5_LIMIT_N`
+  crowd control; when `target_entry` is set, spawns two hostile creatures (`dummy`, `dummy2`) of that entry at 5 yd
+  instead of two grouped allies, with optional explicit `cast_power` before each cast. Omitting both reproduces the
+  grouped-ally scenario byte-for-byte.

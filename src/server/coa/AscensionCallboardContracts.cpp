@@ -2,6 +2,7 @@
 #include "AscensionCallboardContractsPolicy.h"
 #include "AscensionCompatOpcodes.h"
 #include "Chat.h"
+#include "CoAEconomyLog.h"
 #include "Config.h"
 #include "DatabaseEnv.h"
 #include "Item.h"
@@ -544,6 +545,14 @@ uint32 Activate(Player* player, Catalogue const& contracts, Settings const& curr
                 : "你的集市代币不足以完成{}。", name);
             // End By leewheel
             break;
+        }
+        if (!request.payWithGold)
+        {
+            CoAEconomyRow row;
+            row.event = CoAEconomyEvent::TokensSpent;
+            row.tokens = -int32(price);
+            row.source = quest->GetQuestId();
+            CoAEconomyLog::Queue(player, row);
         }
         GrantRewards(player, quest);
     }

@@ -13,7 +13,8 @@ struct ClassSpell
     std::uint32_t SpellId;
 };
 
-inline constexpr std::array<ClassSpell, 860> ClassSpells =
+//By leewheel 20261129 合并上游 #14190/#14114 等提交后自动成长表元素增至 861 条，容量随实际条数修正
+inline constexpr std::array<ClassSpell, 861> ClassSpells =
 {{
     {12, 1, 81},
     {12, 1, 107},
@@ -356,6 +357,7 @@ inline constexpr std::array<ClassSpell, 860> ClassSpells =
     {20, 1, 107},
     {20, 1, 2764},
     {20, 1, 3018},
+    {20, 1, 3127},
     {20, 1, 5019},
     {20, 1, 6603},
     {20, 1, 500125},
@@ -1384,7 +1386,7 @@ struct ClassProficiency
     std::uint32_t SpellId;
 };
 
-inline constexpr std::array<ClassProficiency, 128> ClassProficiencies =
+inline constexpr std::array<ClassProficiency, 129> ClassProficiencies =
 {{
     {12, 197},
     {12, 200},
@@ -1511,6 +1513,7 @@ inline constexpr std::array<ClassProficiency, 128> ClassProficiencies =
     {32, 199},
     {32, 200},
     {32, 202},
+    {32, 2567},
     {32, 5009},
     {32, 9077},
     {32, 9078},

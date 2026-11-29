@@ -65,8 +65,8 @@ from questions import (DATA_ISSUE, READINGS_QUESTION, SERVER_BEHAVIOUR, TEXT_QUE
                        questions, spell_name, write_questions)
 from stack import (ADDS, MEASURED, MELEE_SOURCE, MINIMUM_PASSES, MULTIPLIES, STACK_CHECKS, STACK_DPS, STACK_SOURCE,
                    TALENT_DELTA, TWO_SIDED_99, levers, mean_interval, ratio_interval, student_t_quantile)
-from tooltip import (CasterStats, Displayed, ForcedPoints, Readout, Records, Tooltip, UnscaledForcedPoints,
-                     Unreadable)
+from tooltip import (PERMANENT_DURATION_MS, CasterStats, Displayed, ForcedPoints, Readout, Records, Tooltip,
+                     UnscaledForcedPoints, Unreadable)
 from triggers import (COOLDOWN_CHECK, COOLDOWN_GATE_CHECK, DURATION_CHECK, EVENT_TOLERANCE, GATE_ABSENCE_CHECK,
                       MAGNITUDE_CHECK, MINION, MINION_COOLDOWN_BAND, PERIODIC, SELF_TRIGGER_CHECK, TRIGGER_CHECK,
                       cooldown_trial_label, duration_trial_label, minion_cooldown_event_label)
@@ -94,6 +94,10 @@ ABSOLUTE_TOLERANCE = 1.0
 RELATIVE_TOLERANCE = 0.005
 TOLERATED_RELATIVE = 0.05
 FLOAT_EPSILON = 1e-9
+MAP_UPDATE_INTERVAL_MS = 10.0
+MAP_UPDATE_CARRY_IN_MS = MAP_UPDATE_INTERVAL_MS - 1.0
+CARRY_IN_MAX_RELATIVE = 0.01
+AURA_DURATION_MAP_UPDATE_CARRY_IN_KEY = 'aura_duration_map_update_carry_in'
 MINIMUM_BETWEEN_PARTS = 10
 ARMOR_PROBE_DAMAGE = 1000.0
 MAGNITUDE_RATIO_TOLERANCE = 0.05
@@ -114,6 +118,7 @@ POWER_TERM_LABEL = 'power_term_label'
 TRIGGER_WITH_VALUE = 'trigger_with_value'
 TRIGGER_WITH_VALUE_CHECKS = ('effect_value', 'aura_amount')
 PERIODIC_TRIGGER_SPELL_WITH_VALUE = 227
+TRIGGER_SPELL_WITH_VALUE_EFFECT = 142
 CONTRAST_LABEL = 'contrast_label'
 BASE_ROLL_READ_STATUS = 'read_status'
 BASE_ROLL_REFUSED = f'; {BASE_ROLL_ONLY} not accepted: '
@@ -122,6 +127,7 @@ PLAIN_TOKEN = re.compile(r'\$(?:/\d+;)?(?P<spell>\d*)(?P<letter>[sSmM])(?P<digit
 TRUNCATED_READ = 1.0
 BONUS_DATA = 'bonus_data'
 COST_DIVISOR = re.compile(r'ManaCost divisor (\d+)')
+BASE_MANA_COST_DIVISOR = re.compile(r'ManaCost \d+ \+ \d+% of base_(?:mana|health) \d+ divisor (\d+)')
 EXPLORATORY = ('gameplay', 'exploratory')
 ALERT_COLUMNS = ('scenario', 'spell_id', 'rank_id', 'label', 'check', 'status', 'measured', 'expected', 'low', 'high',
                  'deviation', 'explanation', 'server_commit', 'build', 'runs')
@@ -179,7 +185,7 @@ CLASS_ENTRIES = {PROC_CHECK: ('procs', 'aura'), TRIGGER_CHECK: ('triggers', 'aur
                  COOLDOWN_GATE_CHECK: ('triggers', 'aura'), PROC_ENERGIZE_CHECK: ('procs', 'aura'),
                  SELF_TRIGGER_CHECK: ('triggers', 'aura'), GATE_ABSENCE_CHECK: ('triggers', 'aura'),
                  TALENT_DELTA: ('talent_modifiers', 'talent')}
-PER_LEVEL_TOKEN = re.compile(r'\$\d*ppl\d')
+PER_LEVEL_TOKEN = re.compile(r'\$\d*ppl\d', re.IGNORECASE)
 DESCRIPTION_VARIABLE = re.compile(r'\$<\w+>')
 SENTENCE_END = re.compile(r'[.!?](?=\s|$|[$@])|\n')
 BLANK = '___'
@@ -267,18 +273,53 @@ def literal_values(class_file: dict, rank_id: int, description: str) -> list[Dis
     return [token for token in tokens if token is not None]
 
 
+class OverriddenPoints(Records):
+    def __init__(self, dbc, overrides: Mapping[tuple[int, int], int]):
+        super().__init__(dbc)
+        self.overrides = overrides
+
+    def field(self, table_name: str, identity: int, name: str):
+        if table_name == 'Spell' and name.startswith('EffectBasePoints['):
+            effect = int(name[17:-1])
+            if (identity, effect) in self.overrides:
+                return self.overrides[(identity, effect)]
+        return super().field(table_name, identity, name)
+
+
+class OverriddenForcedPoints(ForcedPoints, OverriddenPoints):
+    def __init__(self, dbc, overrides: Mapping[tuple[int, int], int], spell_id: int, effect: int, value: int):
+        OverriddenPoints.__init__(self, dbc, overrides)
+        self.forced = (spell_id, effect)
+        self.value = value
+
+
+class OverriddenUnscaledForcedPoints(UnscaledForcedPoints, OverriddenPoints):
+    def __init__(self, dbc, overrides: Mapping[tuple[int, int], int], spell_id: int, effect: int, value: int):
+        OverriddenPoints.__init__(self, dbc, overrides)
+        self.forced = (spell_id, effect)
+        self.value = value
+
+
 class DbcTooltips:
     def __init__(self, dbc_dir: Path, class_file: dict | None = None):
         self.dbc_dir = Path(dbc_dir)
         self.dbc = dataset(self.dbc_dir)
-        self.records = Records(self.dbc)
         self.class_file = class_file or {}
+        self.overrides = {(entry['spell'], entry['effect']): entry['base_points']
+                          for entry in self.class_file.get('effect_overrides', []) if 'base_points' in entry}
+        self.records = OverriddenPoints(self.dbc, self.overrides) if self.overrides else Records(self.dbc)
         self.first_ranks: dict[int, int] | None = None
 
     def read(self, rank_id: int, caster: CasterStats, forced: tuple[int, int, int] | None = None,
              unscaled: bool = False) -> Readout:
-        points = UnscaledForcedPoints if unscaled else ForcedPoints
-        records = self.records if forced is None else points(self.dbc, *forced)
+        if forced is None:
+            records = self.records
+        elif self.overrides:
+            points = OverriddenUnscaledForcedPoints if unscaled else OverriddenForcedPoints
+            records = points(self.dbc, self.overrides, *forced)
+        else:
+            points = UnscaledForcedPoints if unscaled else ForcedPoints
+            records = points(self.dbc, *forced)
         description = records.field('Spell', rank_id, 'Description[enUS]')
         readout = Tooltip(records, rank_id, caster).read(description)
         literal = literal_values(self.class_file, rank_id, description)
@@ -568,6 +609,19 @@ def judge_gap_closer_distance(base: Verdict, measured: float, expected: float, r
                    explanation=f'{rule}; measured <= NOMINAL_MELEE_RANGE + {GAP_CLOSER_MARGIN_YD:g} yd margin')
 
 
+def aura_duration_map_update_carry_in(class_file: dict | None) -> bool:
+    if not class_file or AURA_DURATION_MAP_UPDATE_CARRY_IN_KEY not in class_file:
+        return False
+    enabled = class_file[AURA_DURATION_MAP_UPDATE_CARRY_IN_KEY]
+    if type(enabled) is not bool:
+        raise ValueError(f'{AURA_DURATION_MAP_UPDATE_CARRY_IN_KEY} must be a boolean')
+    return enabled
+
+
+def map_update_carry_in_ms(max_step_ms: float) -> float:
+    return MAP_UPDATE_CARRY_IN_MS if max_step_ms < MAP_UPDATE_INTERVAL_MS else 0.0
+
+
 def elapsed_bound(run: Run, label: str) -> float | None:
     position = next((index for index, step in enumerate(run.steps) if step.get('label') == label), None)
     if position is None or run.max_step_ms is None:
@@ -578,16 +632,32 @@ def elapsed_bound(run: Run, label: str) -> float | None:
                for step in run.steps[cast + 1:position + 1])
 
 
-def judge_time(base: Verdict, run: Run, measured: float, expected: float, why: str) -> Verdict:
+def aura_carry_in_ms(run: Run, label: str, step_window: float, expected: float) -> float:
+    position = next((index for index, step in enumerate(run.steps) if step.get('label') == label), None)
+    if position is None or run.max_step_ms is None:
+        return 0.0
+    cast = max((index for index in range(position) if run.steps[index].get('action') == 'cast'), default=position)
+    if position <= cast:
+        return 0.0
+    carry_in = map_update_carry_in_ms(run.max_step_ms)
+    if carry_in <= 0.0 or step_window + carry_in >= CARRY_IN_MAX_RELATIVE * abs(expected):
+        return 0.0
+    return carry_in
+
+
+def judge_time(base: Verdict, run: Run, measured: float, expected: float, why: str, *, carry_in: bool = False) -> Verdict:
     window = elapsed_bound(run, base.label)
     if window is None:
         return replace(base, measured=measured, expected=expected,
                        explanation=f'{why}; no step timing in {run.key} bounds the time elapsed since the cast')
-    low = expected - window
+    applied_carry = aura_carry_in_ms(run, base.label, window, expected) if carry_in else 0.0
+    total_window = window + applied_carry
+    low = expected - total_window
     status = 'ok' if low - FLOAT_EPSILON <= measured <= expected + FLOAT_EPSILON else 'alert'
+    carry_note = f' plus {applied_carry:g} ms map-update carry-in' if applied_carry > 0 else ''
     return replace(base, status=status, measured=measured, expected=expected, low=low, high=expected,
-                   explanation=f'{why}; expected - W <= measured <= expected, W = {window:g} ms elapsed since the '
-                               f'cast step (step elapsed_ms plus max_step_ms {run.max_step_ms:g} per step)')
+                   explanation=f'{why}; expected - W <= measured <= expected, W = {total_window:g} ms elapsed since the '
+                               f'cast step (step elapsed_ms plus max_step_ms {run.max_step_ms:g} per step{carry_note})')
 
 
 def token_divisor(text: str) -> int:
@@ -693,17 +763,46 @@ def judge_roll(base: Verdict, expectation: Expectation, run: Run, measured: floa
                        explanation=f'{token.text}: {terms.reason}', detail={BONUS_DATA: terms.reason})
     if terms:
         reads = [read + terms.total for read in reads]
+    trigger_detail = None
+    trigger_note = ''
+    is_aura = (expectation.check in TRIGGER_WITH_VALUE_CHECKS
+               and tooltips.spell_field(spell_id, f'EffectApplyAuraName[{effect}]')
+               == PERIODIC_TRIGGER_SPELL_WITH_VALUE)
+    is_effect = (expectation.check == 'effect_value'
+                 and tooltips.spell_field(spell_id, f'Effect[{effect}]') == TRIGGER_SPELL_WITH_VALUE_EFFECT)
+    if terms is None and (is_effect or (is_aura and trigger_with_value_entry(tooltips, spell_id, effect))):
+        unpowered_caster = unpowered(tokens.caster)
+        unpowered_values = []
+        for roll in rolls:
+            unpowered_readout = tooltips.read(expectation.rank_id, unpowered_caster, (spell_id, effect, roll))
+            if index >= len(unpowered_readout.values) or unpowered_readout.values[index].text != token.text:
+                unpowered_values = []
+                break
+            unpowered_val = undivided(unpowered_readout.values[index])
+            unpowered_values.append(unpowered_val * plain_sign(roll) if plain else unpowered_val)
+        if unpowered_values and abs(fmean(values) - fmean(unpowered_values)) > FLOAT_EPSILON:
+            full_mean, judged_mean = fmean(values), fmean(unpowered_values)
+            power_term = full_mean - judged_mean
+            trigger_detail = {'full_value': full_mean, 'power_term': power_term, 'judged_amount': judged_mean}
+            carrier_text = (f'an aura {PERIODIC_TRIGGER_SPELL_WITH_VALUE} carrier' if is_aura
+                            else f'an effect {TRIGGER_SPELL_WITH_VALUE_EFFECT} carrier')
+            source_ref = 'SpellAuraEffects.cpp:6566' if is_aura else 'SpellEffects.cpp:1862-1868'
+            trigger_note = (f' on {carrier_text} (minus power term '
+                            f'{power_term:g}; {source_ref} hands BASE_POINT0 to its triggered spell)')
+            values = unpowered_values
     truncated_terms = terms.truncated if terms else 0
     allowance = TRUNCATED_READ * (1 + truncated_terms)
     mean, expected, sigma = fmean(reads), fmean(values), pstdev(values)
     needed = mean_samples(values)
     if needed is not None and placeholder_sample_count(tooltips, spell_id, effect):
         needed = min(needed, planned_reads(expectation, tokens, tooltips, index, spell_id, effect, rolls))
-    roll = (f'{token.text} over the roll {rolls.start}..{rolls.stop - 1} of effect {effect}: {min(values):g} to '
-            f'{max(values):g}{block_note}, uniform mean {expected:.3f} sigma {sigma:.3f}; {len(reads)} '
-            f'spell_effect_value reads '
+    roll = (f'{token.text}{trigger_note} over the roll {rolls.start}..{rolls.stop - 1} of effect {effect}: '
+            f'{min(values):g} to {max(values):g}{block_note}, uniform mean {expected:.3f} sigma {sigma:.3f}; '
+            f'{len(reads)} spell_effect_value reads '
             f'(each one SpellEffectInfo::CalcValue roll{"; " + terms.text() if terms else ""}), mean {mean:.3f}')
-    detail = {'reads': len(reads), 'reads_needed': needed, **({BONUS_DATA: terms.detail()} if terms else {})}
+    detail = {'reads': len(reads), 'reads_needed': needed,
+              **({BONUS_DATA: terms.detail()} if terms else {}),
+              **({TRIGGER_WITH_VALUE: trigger_detail} if trigger_detail is not None else {})}
     if needed is None:
         return replace(base, status=MEASURED, measured=mean, expected=expected, detail=detail,
                        explanation=f'{roll}; a mean of 0 has no half-width of {MEAN_HALF_WIDTH:.0%}')
@@ -922,11 +1021,12 @@ def token_drift(expectation: Expectation, tokens: Tokens | None) -> str | None:
 
 
 def judge_token(base: Verdict, expectation: Expectation, run: Run, measured: float, tokens: Tokens,
-                tooltips: TooltipSource, name: str) -> Verdict:
+                tooltips: TooltipSource, name: str, class_file: dict | None = None) -> Verdict:
     index = int(ORDINAL.search(expectation.label).group(1))
     token = tokens.readout.values[index]
     if expectation.check == 'aura_duration_ms':
-        return judge_time(base, run, measured, token.value, f'{token.text} read with the measured stats')
+        return judge_time(base, run, measured, token.value, f'{token.text} read with the measured stats',
+                          carry_in=aura_duration_map_update_carry_in(class_file))
     if expectation.check == 'max_stacks':
         return exact(base, measured, token.value, f'{token.text} read from StackAmount')
     if expectation.check == 'effect_radius':
@@ -935,15 +1035,16 @@ def judge_token(base: Verdict, expectation: Expectation, run: Run, measured: flo
     if expectation.check == 'aura_amplitude_ms':
         return deterministic(base, measured, measured, token.value, f'{token.text} read with the measured stats')
     if expectation.check == 'spell_duration':
-        verdict = deterministic(base, measured, measured, token.value,
-                                f'{token.text} read from SpellDuration against the {SPELL_DURATION_SCOPE}')
+        why = f'{token.text} read from SpellDuration against the {SPELL_DURATION_SCOPE}'
+        verdict = (exact(base, measured, token.value, why) if token.value == PERMANENT_DURATION_MS
+                   else deterministic(base, measured, measured, token.value, why))
         return replace(verdict, detail={**(verdict.detail or {}), 'scope': SPELL_DURATION_SCOPE})
     effect = token_effect(expectation)
     ticks = (expectation.model or {}).get(PER_TICK_TICKS)
     base_roll = base_roll_entry(tooltips, *effect) \
         if effect is not None and expectation.check == 'effect_value' and not ticks else None
     if base_roll is not None:
-        return judge_base_roll(base, expectation, measured, tokens, tooltips, index, base_roll)
+        return judge_base_roll(base, expectation, run, measured, tokens, tooltips, index, base_roll)
     if effect is not None and not ticks:
         base_points, die_sides = tooltips.effect_points(*effect)
         if die_sides not in FIXED_DIE_SIDES:
@@ -979,16 +1080,31 @@ def base_roll_entry(tooltips: TooltipSource, spell_id: int, effect: int) -> dict
                 None)
 
 
+def trigger_with_value_entry(tooltips: TooltipSource, spell_id: int, effect: int) -> dict | None:
+    class_file = getattr(tooltips, 'class_file', None) or {}
+    return next((entry for entry in class_file.get('effect_overrides', [])
+                 if (entry['spell'], entry['effect']) == (spell_id, effect)
+                 and entry.get(TRIGGER_WITH_VALUE) is True),
+                None)
+
+
 def unpowered(caster: CasterStats) -> CasterStats:
     return replace(caster, ap=0.0, rap=0.0, sp_by_school={school: 0.0 for school in caster.sp_by_school})
+
+
+def unstat(caster: CasterStats) -> CasterStats:
+    return replace(unpowered(caster), stats={stat: 0.0 for stat in caster.stats})
 
 
 def judge_trigger_with_value(base: Verdict, expectation: Expectation, measured: float, tokens: Tokens,
                              tooltips: TooltipSource, index: int, effect: tuple[int, int]) -> Verdict | None:
     spell_id, effect_index = effect
-    if (expectation.check not in TRIGGER_WITH_VALUE_CHECKS
-            or tooltips.spell_field(spell_id, f'EffectApplyAuraName[{effect_index}]')
-            != PERIODIC_TRIGGER_SPELL_WITH_VALUE):
+    is_aura = (expectation.check in TRIGGER_WITH_VALUE_CHECKS
+               and tooltips.spell_field(spell_id, f'EffectApplyAuraName[{effect_index}]')
+               == PERIODIC_TRIGGER_SPELL_WITH_VALUE)
+    is_effect = (expectation.check == 'effect_value'
+                 and tooltips.spell_field(spell_id, f'Effect[{effect_index}]') == TRIGGER_SPELL_WITH_VALUE_EFFECT)
+    if not is_aura and not is_effect:
         return None
     token = tokens.readout.values[index]
     unpowered_value = tooltips.read(expectation.rank_id, unpowered(tokens.caster)).values[index]
@@ -1000,16 +1116,19 @@ def judge_trigger_with_value(base: Verdict, expectation: Expectation, measured: 
     term = full - judged
     if term == 0:
         return None
-    why = (f'{token.text} on an aura {PERIODIC_TRIGGER_SPELL_WITH_VALUE} carrier: full value {full:g} at the '
+    carrier_text = (f'an aura {PERIODIC_TRIGGER_SPELL_WITH_VALUE} carrier' if is_aura
+                    else f'an effect {TRIGGER_SPELL_WITH_VALUE_EFFECT} carrier')
+    source_ref = 'SpellAuraEffects.cpp:6566' if is_aura else 'SpellEffects.cpp:1862-1868'
+    why = (f'{token.text} on {carrier_text}: full value {full:g} at the '
            f'measured stats minus the power term {term:g} (attack, ranged attack and spell power read as 0) = '
            f'judged amount {judged:g}; the amount is the BASE_POINT0 that spell {spell_id} effect {effect_index} '
-           f'hands its triggered spell (SpellAuraEffects.cpp:6566), whose hit labels carry the power term (D-292)')
+           f'hands its triggered spell ({source_ref}), whose hit labels carry the power term (D-292)')
     verdict = deterministic(base, measured, measured, judged, why)
     return replace(verdict, detail={**(verdict.detail or {}), TRIGGER_WITH_VALUE: {
         'full_value': full, 'power_term': term, 'judged_amount': judged}})
 
 
-def judge_base_roll(base: Verdict, expectation: Expectation, measured: float, tokens: Tokens,
+def judge_base_roll(base: Verdict, expectation: Expectation, run: Run, measured: float, tokens: Tokens,
                     tooltips: TooltipSource, index: int, entry: dict) -> Verdict:
     token = tokens.readout.values[index]
     links = {POWER_TERM_LABEL: entry.get(POWER_TERM_LABEL), CONTRAST_LABEL: entry.get(CONTRAST_LABEL)}
@@ -1021,24 +1140,36 @@ def judge_base_roll(base: Verdict, expectation: Expectation, measured: float, to
                        explanation=f'{BASE_ROLL_ONLY} on spell {entry["spell"]} effect {entry["effect"]} names no '
                                    f'{" and no ".join(unnamed)}: the subtracted power term of {token.text} would be '
                                    f'proved by no hit label (D-57, D-198)')
-    _, die_sides = tooltips.effect_points(entry['spell'], entry['effect'])
-    if die_sides not in FIXED_DIE_SIDES:
-        return replace(base, status='alert', measured=measured,
-                       explanation=f'{BASE_ROLL_ONLY} judges a fixed roll; spell {entry["spell"]} effect '
-                                   f'{entry["effect"]} rolls {die_sides} die sides')
-    unpowered_value = tooltips.read(expectation.rank_id, unpowered(tokens.caster)).values[index]
+    base_points, die_sides = tooltips.effect_points(entry['spell'], entry['effect'])
+    stripped_caster = unpowered(tokens.caster)
+    unpowered_value = tooltips.read(expectation.rank_id, stripped_caster).values[index]
     if unpowered_value.text != token.text:
         return replace(base, status='alert', measured=measured,
                        explanation=f'{BASE_ROLL_ONLY}: token #{index} reads {unpowered_value.text} without power, '
                                    f'{token.text} with the measured stats')
     full, judged = undivided(token), undivided(unpowered_value)
     term = full - judged
+    stripped_desc = 'attack, ranged attack and spell power read as 0'
+    if term == 0 and tokens.caster.stats:
+        stripped_caster = unstat(tokens.caster)
+        unstat_value = tooltips.read(expectation.rank_id, stripped_caster).values[index]
+        if unstat_value.text == token.text and undivided(unstat_value) != full:
+            judged = undivided(unstat_value)
+            term = full - judged
+            stripped_desc = 'attack, ranged attack, spell power and primary stats read as 0'
     if term == 0:
         return replace(base, status='alert', measured=measured, expected=full,
                        explanation=f'{BASE_ROLL_ONLY} on {token.text}, which holds no power term at the measured '
                                    f'stats (full value {full:g}); judge the full token instead')
+    if die_sides not in FIXED_DIE_SIDES:
+        rolled_verdict = judge_roll(base, expectation, run, measured, replace(tokens, caster=stripped_caster),
+                                    tooltips, index, roll_range(base_points, die_sides))
+        why = (f'{rolled_verdict.explanation}; base roll only: subtracted term {term:g} ({stripped_desc}), '
+               f'counted by "{links[POWER_TERM_LABEL]}" against its contrast "{links[CONTRAST_LABEL]}"')
+        return replace(rolled_verdict, explanation=why, detail={**(rolled_verdict.detail or {}), BASE_ROLL_ONLY: {
+            'full_value': full, 'power_term': term, 'judged_base': judged, **links}})
     why = (f'{token.text} base roll only: full value {full:g} at the measured stats minus the power term {term:g} '
-           f'(attack, ranged attack and spell power read as 0) = judged base {judged:g}; the power term is counted '
+           f'({stripped_desc}) = judged base {judged:g}; the power term is counted '
            f'by "{links[POWER_TERM_LABEL]}" against its contrast "{links[CONTRAST_LABEL]}"')
     verdict = deterministic(base, measured, measured, judged, why)
     return replace(verdict, detail={**(verdict.detail or {}), BASE_ROLL_ONLY: {
@@ -1067,7 +1198,7 @@ def resolve_base_roll_links(verdicts: list[Verdict], labels: set[str] | None = N
             linked = by_label.get(roll[field])
             if linked is None:
                 reasons.append(f'{field} "{roll[field]}" is not in this comparison')
-            elif linked.check not in HIT_CHECKS:
+            elif linked.check not in (HIT_CHECKS | {BEHAVIOUR_HIT_RATIO}):
                 reasons.append(f'{field} "{roll[field]}" is a {linked.check} label, not a hit label')
             elif linked.status not in CONFORMANT:
                 reasons.append(f'{field} "{roll[field]}" is {linked.status}')
@@ -3699,6 +3830,8 @@ def forced_roll_metric_delta_verdict(base: Verdict, run: Run, model: dict) -> Ve
 
 
 def judged_metric_delta(base: Verdict, run: Run, model: dict) -> Verdict:
+    if model.get('expected') is None or model.get('before_expected') is None:
+        return replace(base, status='alert', expected=None, explanation=f'{model["metric"]} (direction only)')
     before = run.values.get(model['before_label'])
     after = run.values.get(model['after_label'])
     if before is None or after is None:
@@ -4674,7 +4807,8 @@ def observed(expectation: Expectation) -> dict:
     model = expectation.model or {}
     found = {PASSIVE_METRIC: model.get('evidence_metric', model.get('metric', model.get('observe_metric'))),
              CONTRAST: model.get(CONTRAST),
-             FORCED_CHANCE: (model.get(FORCED_CHANCE) or {}).get('talent')}
+             FORCED_CHANCE: (model.get(FORCED_CHANCE) or {}).get('talent'),
+             'stat': model.get('stat')}
     return {key: value for key, value in found.items() if value is not None}
 
 
@@ -4695,6 +4829,19 @@ def hit_ratio_series(run: Run, reads: list[list[str]]) -> tuple[list[float], lis
         marks.append((total, count))
     pairs = list(zip(marks, marks[1:]))
     return [later[0] - earlier[0] for earlier, later in pairs], [later[1] - earlier[1] for earlier, later in pairs]
+
+
+def hit_ratio_paired_series(run: Run, pairs: list[list[list[str]]]) -> tuple[list[float], list[float]] | str:
+    totals, counts = [], []
+    for (before_total, before_count), (after_total, after_count) in pairs:
+        values = [run.values.get(label) for label in (before_total, before_count, after_total, after_count)]
+        missing = next((label for label, value in zip((before_total, before_count, after_total, after_count), values)
+                        if value is None), None)
+        if missing is not None:
+            return missing_measurement(run, missing)
+        totals.append(values[2] - values[0])
+        counts.append(values[3] - values[1])
+    return totals, counts
 
 
 def stated_bonus_of_ratio(ratio: float, parts: list[float]) -> float:
@@ -4837,10 +4984,12 @@ def behaviour_hit_ratio_verdict(base: Verdict, run: Run | list[Run], model: dict
                        f'and {versus["treatment_entry"]} (type {versus["treatment_type"]}) read equal in armor '
                        f'{armor:g}, level and resistances, armor factor {armor_factor:.5g}; reference attack power '
                        f'{reference:.6g}')
+    second_hit = model.get('second_hit')
     for arm in ('control', 'treatment'):
         totals, counts = [], []
         for part in runs:
-            found = hit_ratio_series(part, model['reads'][arm])
+            found = (hit_ratio_paired_series(part, second_hit['first_pairs'][arm]) if second_hit
+                     else hit_ratio_series(part, model['reads'][arm]))
             if isinstance(found, str):
                 return replace(base, explanation=found)
             if 'health_reads' in model:
@@ -4946,12 +5095,48 @@ def behaviour_hit_ratio_verdict(base: Verdict, run: Run | list[Run], model: dict
         ratio += ' with each scaled amount truncated to int32 (the integer-truncation ruling of 2026-11-11)'
     low, high = stepped.passes if stepped else (bonus.expected - bonus.band, bonus.expected + bonus.band)
     reading = (stepped.text if stepped else delta_text(bonus) if flat is not None else bonus_text(bonus))
-    return replace(base, status=status, measured=bonus.measured, expected=bonus.expected,
-                   low=low, high=high, detail=detail,
-                   explanation=f'per-hit mean {treatment.mean:.6g} over {treatment.events:g} treatment hits against '
-                               f'{control.mean:.6g} over {control.events:g} control hits{ratio}; '
-                               f'{reading}{scaled}; {reason}'
-                               f'{beyond}')
+    verdict = replace(base, status=status, measured=bonus.measured, expected=bonus.expected,
+                      low=low, high=high, detail=detail,
+                      explanation=f'per-hit mean {treatment.mean:.6g} over {treatment.events:g} treatment hits against '
+                                  f'{control.mean:.6g} over {control.events:g} control hits{ratio}; '
+                                  f'{reading}{scaled}; {reason}'
+                                  f'{beyond}')
+    if not second_hit:
+        return verdict
+    second_series = {}
+    for arm in ('control', 'treatment'):
+        totals, counts = [], []
+        for part in runs:
+            found = hit_ratio_paired_series(part, second_hit['second_pairs'][arm])
+            if isinstance(found, str):
+                return replace(verdict, status='alert' if verdict.status == 'alert' else 'unmeasured',
+                               explanation=f'{verdict.explanation}; second hit: {found}')
+            totals += found[0]
+            counts += found[1]
+        second_series[arm] = (totals, counts)
+    second_hits = {arm: sum(counts) for arm, (_, counts) in second_series.items()}
+    if min(second_hits.values()) < minimum:
+        return replace(verdict, status='alert' if verdict.status == 'alert' else 'unmeasured',
+                       explanation=f'{verdict.explanation}; second hit without recasting: {second_hits["control"]:g} '
+                                   f'control and {second_hits["treatment"]:g} treatment hits counted (need at least '
+                                   f'{minimum})')
+    second_control, second_treatment = (per_event_sample(*second_series[arm]) for arm in ('control', 'treatment'))
+    try:
+        second_bonus = bonus_of(second_treatment, second_control, float(second_hit['expected_bonus']))
+    except ValueError as error:
+        return replace(verdict, status='alert' if verdict.status == 'alert' else 'unmeasured',
+                       explanation=f'{verdict.explanation}; second hit not judged: {error}')
+    second_status, second_reason, _ = bonus_status(second_bonus)
+    second_ratio = f', ratio {second_treatment.mean / second_control.mean:.5g}' if second_control.mean else ''
+    merged_status = ('alert' if 'alert' in (verdict.status, second_status)
+                     else verdict.status if verdict.status != 'ok'
+                     else second_status)
+    return replace(verdict, status=merged_status,
+                   detail={**detail, 'second_hit': bonus_detail(second_bonus)},
+                   explanation=f'{verdict.explanation}; second hit without recasting: per-hit mean '
+                               f'{second_treatment.mean:.6g} over {second_treatment.events:g} treatment hits against '
+                               f'{second_control.mean:.6g} over {second_control.events:g} control hits{second_ratio}; '
+                               f'{bonus_text(second_bonus)}; {second_reason}')
 
 
 RATIO_CHECKS = frozenset({BEHAVIOUR_RATIO, BEHAVIOUR_PARTY_STAT_RATIO, BEHAVIOUR_DURATION_RATIO,
@@ -5933,7 +6118,7 @@ def judge_expectation(manifest: dict, entry: dict, run: Run | None, expectation:
         return replace(base, status=status, measured=measured, expected=1.0, low=1.0, high=1.0,
                        explanation=f'known aura {expectation.spell_id} on the reference character')
     if check == 'power_cost':
-        divisor = COST_DIVISOR.fullmatch(rule)
+        divisor = COST_DIVISOR.fullmatch(rule) or BASE_MANA_COST_DIVISOR.fullmatch(rule)
         if divisor:
             shown = measured / int(divisor.group(1))
             return deterministic(base, shown, shown, float(expectation.displayed),
@@ -5943,7 +6128,8 @@ def judge_expectation(manifest: dict, entry: dict, run: Run | None, expectation:
     if check == GAP_CLOSER_DISTANCE:
         return judge_gap_closer_distance(base, measured, float(expectation.displayed), rule)
     if check in TOKEN_CHECKS and rule.startswith(READ_RULE):
-        verdict = judge_token(base, expectation, run, measured, tokens, tooltips, entry['spell_name'])
+        verdict = judge_token(base, expectation, run, measured, tokens, tooltips, entry['spell_name'],
+                              manifest['class_file'])
         if check == 'effect_value':
             return calc_amount_verdict(replace(verdict, detail={**(verdict.detail or {}), 'scope': EFFECT_VALUE_SCOPE}),
                                        run, expectation)

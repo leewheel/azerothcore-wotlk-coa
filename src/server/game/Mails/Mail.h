@@ -71,6 +71,15 @@ inline constexpr char RECRUIT_A_FRIEND_REWARD_MAIL_SUBJECT[] = "招募战友奖�
 inline constexpr char RECRUIT_A_FRIEND_REWARD_MAIL_SUBJECT_LEGACY[] = "Recruit-A-Friend reward";
 //End By leewheel
 
+//By leewheel 20261129 补上游 63 提交带入的两个服务器邮件标题，一并汉化
+//  同理：这两个标题也参与「服务器邮件」判定，已在玩家邮箱里的历史邮件仍是英文，
+//  故各留一个 LEGACY 英文常量，判定处两种都认，老邮件照样能领出来。
+inline constexpr char ITEM_RECOVERY_MAIL_SUBJECT[] = "找回的物品";
+inline constexpr char ITEM_RECOVERY_MAIL_SUBJECT_LEGACY[] = "Recovered item";
+inline constexpr char WORLDFORGED_REFUND_MAIL_SUBJECT[] = "世界熔铸退款";
+inline constexpr char WORLDFORGED_REFUND_MAIL_SUBJECT_LEGACY[] = "Worldforged refund";
+//End By leewheel
+
 enum MailState
 {
     MAIL_STATE_UNCHANGED = 1,
@@ -151,6 +160,7 @@ public:                                                 // Accessors
     [[nodiscard]] uint32 GetMoney() const { return m_money; }
     [[nodiscard]] uint32 GetCOD() const { return m_COD; }
     [[nodiscard]] std::string const& GetBody() const { return m_body; }
+    [[nodiscard]] MailItemMap const& GetItems() const { return m_items; }
 
 public:                                                 // modifiers
     MailDraft& AddItem(Item* item);
