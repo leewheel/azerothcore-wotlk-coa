@@ -427,46 +427,41 @@ CoA.Battleground.WideBrackets.Ranges = "10-29,30-49,50-59"
 CoA.Battleground.WideBrackets.MaxLiftLevels = 0
 
 #    CoA.Battleground.WideBrackets.GearCatchUp.Enable
-#        Description: Compensate missing gear Health and Armor for lifted players below the bracket
-#                     top up to a green-gear reference budget scaled by the level gap. Read at startup
-#                     only.
-#        Default:     1 - (Enabled)
-#                     0 - (Disabled)
+#        说明：为低于档位顶端的托举玩家补齐装备带来的生命与护甲缺口，补到「绿装参考预算」为止，
+#              预算按等级差缩放。只在启动时读取一次。
+#        默认：1 - 开启
+#              0 - 关闭
 
 CoA.Battleground.WideBrackets.GearCatchUp.Enable = 1
 
 #    CoA.Battleground.WideBrackets.GearCatchUp.Scale
-#        Description: Multiplier applied to the reference gear Health and Armor budgets used for
-#                     wide-bracket defensive equipment catch-up. Read at startup only.
-#        Default:     1.0
+#        说明：宽档位防御装备补正的倍率，作用在上面的绿装参考生命与护甲预算上。只在启动时读取一次。
+#        默认：1.0
 
 CoA.Battleground.WideBrackets.GearCatchUp.Scale = 1.0
 
 ###################################################################################################
-# BATTLEGROUND CLASS TUNING
+# 战场职业数值调优
 #
 #    CoA.Battleground.Templar.DamageScale
-#        Description: Multiplier applied to Templar player and summon damage against players and
-#                     their pets inside battlegrounds (non-arena); excludes potions, and derived
-#                     damage copies (Retribution 525028, Deliverance 801456) inherit the scaled
-#                     source hit without scaling twice. Applies on startup and .reload config.
-#        Default:     0.80
+#        说明：圣殿骑士玩家与其召唤物在战场（不含竞技场）内对玩家及其宠物的伤害倍率。
+#              不含药水；派生伤害（惩戒 525028、救赎 801456）沿用已缩放的源伤害，不会重复缩放。
+#              启动时与 .reload config 时生效。
+#        默认：0.80
 
 CoA.Battleground.Templar.DamageScale = 0.80
 
 #    CoA.Battleground.Templar.HealingScale
-#        Description: Multiplier applied to Templar healing (direct heals, HoTs, percent-health
-#                     heals, health leeches and copied heals; excludes potions) on friendly players
-#                     and their pets inside battlegrounds. Applies on startup and .reload config.
-#        Default:     0.50
+#        说明：圣殿骑士治疗（直接治疗、持续治疗、百分比生命治疗、生命虹吸与复制治疗；不含药水）
+#              在战场内对友方玩家及其宠物的倍率。启动时与 .reload config 时生效。
+#        默认：0.50
 
 CoA.Battleground.Templar.HealingScale = 0.50
 
 #    CoA.Battleground.Templar.AbsorbScale
-#        Description: Multiplier applied to Templar absorb shields (such as Tome of Light and
-#                     Staffguard; excludes potions) on friendly players and their pets inside
-#                     battlegrounds. Applies on startup and .reload config.
-#        Default:     0.50
+#        说明：圣殿骑士吸收护盾（如圣光宝典 Tome of Light、法杖守卫 Staffguard；不含药水）
+#              在战场内对友方玩家及其宠物的倍率。启动时与 .reload config 时生效。
+#        默认：0.50
 
 CoA.Battleground.Templar.AbsorbScale = 0.50
 
@@ -1245,14 +1240,21 @@ XPHotspots.BuffSpell = 993945
 # Brand: a short label (32 characters at most, no "|") the client shows with the hotspots; empty = none.
 XPHotspots.Brand = ""
 
+#By leewheel 20261129 聊天日志段补中文说明（上游只写了裸键与英文注释）
+# 聊天日志总开关：1 记录，0 不记录。只供运维查询，不影响玩家正常聊天。
 CoA.ChatLog.Enable = 0
+# 记录保留天数，超期的行会被定期清理。
 CoA.ChatLog.KeepDays = 30
-# Most rows held in memory while the character database writes earlier ones. Rows beyond it are not logged,
-# and the worldserver log reports how many once a minute; chat itself is never held back.
+# 角色库写盘期间内存里最多压多少行；超出的行不写入，服务端日志每分钟汇报一次丢弃条数，
+# 聊天本身永远不被拖慢。
 CoA.ChatLog.MaxPendingRows = 20000
-# Channel names, and starts of channel messages in any channel, the chat log skips (separated by spaces).
-# The defaults are the data channels and messages of addons such as LootCollector, Questie and pfQuest.
+# 聊天日志要跳过的频道名，以及任意频道里以这些前缀开头的消息（用空格分隔）。
+# 默认值是 LootCollector、Questie、pfQuest 等插件的通信频道与消息。
 CoA.ChatLog.IgnoreChannels = "BBLC25C KLCE25C questiecomm FSK FSK-EVT xtensionxtooltip2 ConquestFinder JohnnysAddons CoARUru ALCSync K_LFGForwarder2IIll"
 CoA.ChatLog.IgnoreChannelMessagesStartingWith = "LC1: LCPOI1: LCR1 LCRD1 LCS3; PFQ6: DCOAS3; DCOAL31; DCOAR2"
+# 经济日志（物品、金币与市集代币流水）总开关：1 记录 coa_economy_log，0 关闭。
+# 关闭后不写任何流水，也不占表空间。
 CoA.EconomyLog.Enable = 0
+# 经济日志保留天数，超期的行会被定期清理。
 CoA.EconomyLog.KeepDays = 90
+#End By leewheel
