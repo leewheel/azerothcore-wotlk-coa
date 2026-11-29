@@ -12,6 +12,7 @@ Local additions:
     the realm every Dynamic.XP.Reminder.Interval minutes.
 */
 
+#include "AscensionQuestLog.h"
 #include "Chat.h"
 #include "CommandScript.h"
 #include "Configuration/Config.h"
@@ -388,6 +389,7 @@ private:
         }
 
         StorePersonalPreset(player, preset);
+        AscensionQuestLog::SendAll(player);
         handler->PSendModuleSysMessage("mod-dynamic-xp", 3,
                                  DescribePreset(preset));
         return true;
@@ -405,6 +407,7 @@ private:
             return false;
 
         ClearPersonalPreset(player);
+        AscensionQuestLog::SendAll(player);
         handler->PSendModuleSysMessage("mod-dynamic-xp", 4,
                                  DescribePreset(RealmPreset()));
         return true;

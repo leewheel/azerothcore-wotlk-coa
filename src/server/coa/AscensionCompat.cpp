@@ -75,6 +75,7 @@
 #include "AscensionPrimalistEarthshaping.h"
 #include "AscensionPrimalistSpiritBeast.h"
 #include "AscensionPrimalistWeapons.h"
+#include "AscensionFiregutEmblem.h"
 #include "AscensionRunemasterTalents.h"
 #include "AscensionRangerTalents.h"
 #include "AscensionChronomancerTalents.h"
@@ -867,11 +868,12 @@ struct FelswornRiftGrant
     uint8 RequiredLevel;
 };
 
-constexpr std::array<FelswornRiftGrant, 3> FelswornHordeCapitalRifts =
+constexpr std::array<FelswornRiftGrant, 4> FelswornHordeCapitalRifts =
 {{
     {535598, 26},
     {535599, 30},
-    {535600, 36}
+    {535600, 36},
+    {535602, 40}
 }};
 
 struct SpellTaughtBySpell
@@ -11074,6 +11076,7 @@ public:
             ApplyAscensionPrimalistEarthshapingContracts(spellInfo);
             ApplyAscensionPrimalistSpiritBeastContract(spellInfo);
             ApplyAscensionPrimalistWeaponsContract(spellInfo);
+            ApplyAscensionFiregutEmblemContract(spellInfo);
             ApplyAscensionRunemasterTalentContracts(spellInfo);
             ApplyAscensionManuscriptionContracts(spellInfo);
             ApplyAscensionRunemasterTravelContracts(spellInfo);
