@@ -275,21 +275,23 @@ namespace CoAChallenges
             return "ff0000";
         }
 
-        char const* TierLabel(CoACurses::Tier tier)
+        //By leewheel 20261130 等级标签改为返回 module_string id，由调用方按玩家语言取文本
+        uint32 TierLabelId(CoACurses::Tier tier)
         {
             switch (tier)
             {
                 case CoACurses::Tier::Nuisance:
-                    return "Nuisance";
+                    return STR_CURSE_TIER_NUISANCE;
                 case CoACurses::Tier::Hindrance:
-                    return "Hindrance";
+                    return STR_CURSE_TIER_HINDRANCE;
                 case CoACurses::Tier::Control:
-                    return "Control";
+                    return STR_CURSE_TIER_CONTROL;
                 case CoACurses::Tier::Lethal:
-                    return "Lethal";
+                    return STR_CURSE_TIER_LETHAL;
             }
-            return "Lethal";
+            return STR_CURSE_TIER_LETHAL;
         }
+        //End By leewheel
 
         void SendCurseMessage(Player* player, CoACurses::Curse const& curse, uint32 remainingMs, bool reminder)
         {
@@ -299,24 +301,20 @@ namespace CoAChallenges
             if (!info || !info->SpellName[0])
                 return;
 
-            static char const* const ANNOUNCE_LINES[] = {
-                "The curse stirs... {} {} strikes in {} seconds!",
-                "Fate twists against you: {} {} lands in {} seconds!",
-                "A shadow gathers around you. {} {} will strike in {} seconds!",
-            };
-            static char const* const REMINDER_LINES[] = {
-                "{} {} strikes in {} seconds!",
-                "Brace yourself! {} {} lands in {} seconds!",
-                "The curse is upon you: {} {} in {} seconds!",
-            };
+            //By leewheel 20261130 降临警告改走 module_string，按玩家语言取（原来硬编码英文）
+            static uint32 const ANNOUNCE_IDS[] = { STR_CURSE_ANNOUNCE_1, STR_CURSE_ANNOUNCE_2, STR_CURSE_ANNOUNCE_3 };
+            static uint32 const REMINDER_IDS[] = { STR_CURSE_REMIND_1, STR_CURSE_REMIND_2, STR_CURSE_REMIND_3 };
 
+            int32 const locale = player->GetSession()->GetSessionDbLocaleIndex();
             std::string const colour = TierColour(curse.tier);
-            std::string const label = "|cff" + colour + "[" + TierLabel(curse.tier) + "]|r";
+            std::string const label = "|cff" + colour + "[" + MLStr(TierLabelId(curse.tier), locale) + "]|r";
             std::string const link = "|cff" + colour + "|Hspell:" + std::to_string(curse.spell) + "|h["
                 + info->SpellName[0] + "]|h|r";
             uint32 const seconds = (remainingMs + 999) / 1000;
-            char const* const line = reminder ? REMINDER_LINES[urand(0, 2)] : ANNOUNCE_LINES[urand(0, 2)];
-            std::string const message = Acore::StringFormat(line, label, link, seconds);
+            uint32 const index = urand(0, 2);
+            std::string const tmpl = MLStr(reminder ? REMINDER_IDS[index] : ANNOUNCE_IDS[index], locale);
+            std::string const message = Acore::StringFormat(tmpl, label, link, seconds);
+            //End By leewheel
 
             WorldPacket data;
             ChatHandler::BuildChatPacket(data, CHAT_MSG_RAID_BOSS_EMOTE, LANG_UNIVERSAL, nullptr, nullptr, message);
@@ -668,13 +666,16 @@ namespace CoAChallenges
         CoACurses::Curse const* curse = CoACurses::FindCurse(spell);
         if (!player || !curse)
         {
-            handler->SendErrorMessage("Cursed: player '{}' is not online or {} is not a pool curse.",
-                target.GetName(), spell);
+            //By leewheel 20261130 GM 命令输出改走 module_string
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_NOT_ONLINE_POOL,
+                handler->GetSessionDbLocaleIndex(), target.GetName(), spell).c_str());
+            //End By leewheel
             return false;
         }
         if (!CoACurses::TierWeight(player->GetLevel(), curse->tier))
         {
-            handler->SendErrorMessage("Cursed: {} cannot roll at level {}.", spell, player->GetLevel());
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_CANNOT_ROLL,
+                handler->GetSessionDbLocaleIndex(), spell, player->GetLevel()).c_str());
             return false;
         }
         size_t const index = LaneIndex(CoACurses::LaneOf(curse->tier));
@@ -694,11 +695,12 @@ namespace CoAChallenges
         }
         if (!found)
         {
-            handler->SendErrorMessage("Cursed: '{}' is not on a Cursed! run.", target.GetName());
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_NOT_ON_RUN,
+                handler->GetSessionDbLocaleIndex(), target.GetName()).c_str());
             return false;
         }
-        handler->PSendSysMessage("Cursed: next {} roll for {} is {}.", index == 0 ? "minor" : "major",
-            target.GetName(), spell);
+        handler->PSendModuleSysMessage(MODULE_NAME, STR_CURSE_GM_NEXT_ROLL,
+            index == 0 ? "minor" : "major", target.GetName(), spell);
         return true;
     }
 
@@ -714,12 +716,14 @@ namespace CoAChallenges
             wanted = PresenceOverride::Absent;
         else
         {
-            handler->SendErrorMessage("Cursed: presence must be auto, present or absent.");
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_PRESENCE_BAD,
+                handler->GetSessionDbLocaleIndex()).c_str());
             return false;
         }
         if (!player)
         {
-            handler->SendErrorMessage("Cursed: player '{}' is not online.", target.GetName());
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_NOT_ONLINE,
+                handler->GetSessionDbLocaleIndex(), target.GetName()).c_str());
             return false;
         }
         {
@@ -727,7 +731,7 @@ namespace CoAChallenges
             CursesStates[player->GetGUID().GetCounter()].presence = wanted;
             CursesStateCount.store(CursesStates.size(), std::memory_order_relaxed);
         }
-        handler->PSendSysMessage("Cursed: presence for {} is {}.", target.GetName(), mode);
+        handler->PSendModuleSysMessage(MODULE_NAME, STR_CURSE_GM_PRESENCE, target.GetName(), mode);
         return true;
     }
 
@@ -736,12 +740,14 @@ namespace CoAChallenges
         Player* player = target.GetConnectedPlayer();
         if (!player)
         {
-            handler->SendErrorMessage("Cursed: player '{}' is not online.", target.GetName());
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_NOT_ONLINE,
+                handler->GetSessionDbLocaleIndex(), target.GetName()).c_str());
             return false;
         }
         if (which != "minor" && which != "major" && which != "unrelated")
         {
-            handler->SendErrorMessage("Cursed: reply must be minor, major or unrelated.");
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_REPLY_BAD,
+                handler->GetSessionDbLocaleIndex()).c_str());
             return false;
         }
         bool tracked = false;
@@ -751,7 +757,8 @@ namespace CoAChallenges
         }
         if (!tracked)
         {
-            handler->SendErrorMessage("Cursed: '{}' is not on a Cursed! run.", target.GetName());
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_NOT_ON_RUN,
+                handler->GetSessionDbLocaleIndex(), target.GetName()).c_str());
             return false;
         }
         if (which == "unrelated" && player->GetSession())
@@ -788,15 +795,17 @@ namespace CoAChallenges
         }
         if (!found)
         {
-            handler->SendErrorMessage("Cursed: '{}' is not on a Cursed! run.", target.GetName());
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_NOT_ON_RUN,
+                handler->GetSessionDbLocaleIndex(), target.GetName()).c_str());
             return false;
         }
         if (!requested)
         {
-            handler->SendErrorMessage("Cursed: no {} request was sent in the current time-sync sequence.", which);
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_NO_REQUEST,
+                handler->GetSessionDbLocaleIndex(), which).c_str());
             return false;
         }
-        handler->PSendSysMessage("Cursed: reply {} sent for {}.", counter, target.GetName());
+        handler->PSendModuleSysMessage(MODULE_NAME, STR_CURSE_GM_REPLY, counter, target.GetName());
         return true;
     }
 
@@ -806,7 +815,8 @@ namespace CoAChallenges
         Player* player = target.GetConnectedPlayer();
         if (!player || (lane != "minor" && lane != "major"))
         {
-            handler->SendErrorMessage("Cursed: expect needs an online player and the minor or major lane.");
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_EXPECT_BAD,
+                handler->GetSessionDbLocaleIndex()).c_str());
             return false;
         }
         CoACurses::Phase wanted;
@@ -818,7 +828,8 @@ namespace CoAChallenges
             wanted = CoACurses::Phase::Active;
         else
         {
-            handler->SendErrorMessage("Cursed: phase must be gap, warning or active.");
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_PHASE_BAD,
+                handler->GetSessionDbLocaleIndex()).c_str());
             return false;
         }
 
@@ -839,7 +850,8 @@ namespace CoAChallenges
         }
         if (!found)
         {
-            handler->SendErrorMessage("Cursed: '{}' is not on a Cursed! run.", target.GetName());
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_NOT_ON_RUN,
+                handler->GetSessionDbLocaleIndex(), target.GetName()).c_str());
             return false;
         }
 
@@ -868,11 +880,12 @@ namespace CoAChallenges
         uint32 const spell = curse ? curse->spell : 0;
         if (!matches)
         {
-            handler->SendErrorMessage("Cursed: {} lane of {} is phase {} with curse {}, expected {} {}.", lane,
-                target.GetName(), uint32(actual), spell, phase, detail ? *detail : "");
+            handler->SendErrorMessage("%s", MLStrFmt(STR_CURSE_GM_LANE_PHASE,
+                handler->GetSessionDbLocaleIndex(), lane, target.GetName(), uint32(actual), spell,
+                phase, detail ? *detail : "").c_str());
             return false;
         }
-        handler->PSendSysMessage("Cursed: {} lane of {} is {} with curse {}.", lane, target.GetName(), phase, spell);
+        handler->PSendModuleSysMessage(MODULE_NAME, STR_CURSE_GM_LANE, lane, target.GetName(), phase, spell);
         return true;
     }
 }

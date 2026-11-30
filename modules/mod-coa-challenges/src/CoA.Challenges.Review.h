@@ -265,6 +265,33 @@ namespace CoAChallenges
         STR_RULE_PVE_MODE_REQUIRED   = 194, // Your active challenge requires PvE mode. //By leewheel 2026年10月30日 修复上游 C2672：补缺失的字符串 ID
         STR_RULE_NO_REALM_BANK       = 195, // Your challenge forbids using the realm bank. //By leewheel 2026年11月04日 上游新增规则提示纳入 module_string 体系
         STR_RULE_NO_HIGH_RISK_LOOT   = 196, // Your challenge forbids looting the spoils of other players in High-Risk. //By leewheel 2026年11月04日
+        //By leewheel 20261130 上游 #14213 Cursed! 诅咒挑战：玩家可见的降临警告与等级标签纳入 module_string（原来硬编码英文）
+        STR_CURSE_ANNOUNCE_1         = 197, // The curse stirs... {} {} strikes in {} seconds!
+        STR_CURSE_ANNOUNCE_2         = 198, // Fate twists against you: {} {} lands in {} seconds!
+        STR_CURSE_ANNOUNCE_3         = 199, // A shadow gathers around you. {} {} will strike in {} seconds!
+        STR_CURSE_REMIND_1           = 200, // {} {} strikes in {} seconds!
+        STR_CURSE_REMIND_2           = 201, // Brace yourself! {} {} lands in {} seconds!
+        STR_CURSE_REMIND_3           = 202, // The curse is upon you: {} {} in {} seconds!
+        STR_CURSE_TIER_NUISANCE      = 203, // Nuisance
+        STR_CURSE_TIER_HINDRANCE     = 204, // Hindrance
+        STR_CURSE_TIER_CONTROL       = 205, // Control
+        STR_CURSE_TIER_LETHAL        = 206, // Lethal
+        //By leewheel 20261130 上游 #14213 的 GM 调试命令输出一并中文化（14 条）
+        STR_CURSE_GM_NOT_ONLINE_POOL = 207, // Cursed: player '{}' is not online or {} is not a pool curse.
+        STR_CURSE_GM_CANNOT_ROLL     = 208, // Cursed: {} cannot roll at level {}.
+        STR_CURSE_GM_NOT_ON_RUN      = 209, // Cursed: '{}' is not on a Cursed! run.
+        STR_CURSE_GM_NEXT_ROLL       = 210, // Cursed: next {} roll for {} is {}.
+        STR_CURSE_GM_PRESENCE_BAD    = 211, // Cursed: presence must be auto, present or absent.
+        STR_CURSE_GM_NOT_ONLINE      = 212, // Cursed: player '{}' is not online.
+        STR_CURSE_GM_PRESENCE        = 213, // Cursed: presence for {} is {}.
+        STR_CURSE_GM_REPLY_BAD       = 214, // Cursed: reply must be minor, major or unrelated.
+        STR_CURSE_GM_NO_REQUEST      = 215, // Cursed: no {} request was sent in the current time-sync sequence.
+        STR_CURSE_GM_REPLY           = 216, // Cursed: reply {} sent for {}.
+        STR_CURSE_GM_EXPECT_BAD      = 217, // Cursed: expect needs an online player and the minor or major lane.
+        STR_CURSE_GM_PHASE_BAD       = 218, // Cursed: phase must be gap, warning or active.
+        STR_CURSE_GM_LANE_PHASE      = 219, // Cursed: {} lane of {} is phase {} with curse {}, expected {} {}.
+        STR_CURSE_GM_LANE            = 220, // Cursed: {} lane of {} is {} with curse {}.
+        //End By leewheel
     };
 
     /// One row of `module_string`, in the given session locale. A missing row
