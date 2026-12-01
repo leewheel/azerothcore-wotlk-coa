@@ -72,7 +72,11 @@ ECONOMY_EVENTS = {
     'mail_send', 'mail_take', 'system_mail', 'tokens_earned', 'tokens_spent', 'item_destroy', 'highrisk_drop',
     'highrisk_claim', 'reward', 'store_buy',
 }
-METRICS = TIMELINE_METRICS | EVENT_TIME_METRICS | {
+SPELL_DAMAGE_METRICS = {'spell_damage_count', 'spell_damage_total', 'spell_damage_min', 'spell_damage_max'}
+SPELL_HEAL_METRICS = {'spell_heal_count', 'spell_heal_total', 'spell_heal_min', 'spell_heal_max',
+                      'spell_effective_heal_total'}
+SPELL_EXTREMUM_METRICS = {'spell_damage_min', 'spell_damage_max', 'spell_heal_min', 'spell_heal_max'}
+METRICS = TIMELINE_METRICS | EVENT_TIME_METRICS | SPELL_DAMAGE_METRICS | SPELL_HEAL_METRICS | {
     'spell_power_cost', 'position_o', 'avoidance_samples', 'spell_effect_kind', 'spell_effect_misc', 'movie_exists',
     'item_random_property', 'item_suffix_factor', 'item_enchantment', 'item_guid', 'item_soulbound', 'item_duration',
     'vanity_owned',
@@ -107,7 +111,7 @@ METRICS = TIMELINE_METRICS | EVENT_TIME_METRICS | {
     'creature_query_rank', 'creature_query_quest_item', 'quest_level', 'quest_xp',
     'quest_log_sent_level', 'quest_log_sent_level_count', 'quest_log_sent_xp', 'quest_offer_sent_xp', 'quest_query_scaled', 'quest_query_reward_choice',
     'quest_query_text_contains',
-    'health', 'health_pct', 'max_health', 'creature_type', 'respawn_remaining', 'power', 'max_power', 'alive', 'combat', 'can_attack', 'reaction_to', 'victim', 'has_redirects', 'casting', 'level',
+    'health', 'health_pct', 'max_health', 'creature_type', 'respawn_remaining', 'power', 'max_power', 'alive', 'combat', 'can_attack', 'reaction_to', 'victim', 'unit_target', 'has_redirects', 'casting', 'level',
     'aura', 'aura_stacks', 'aura_charges', 'aura_duration_ms', 'aura_amount', 'aura_positive', 'aura_visible',
     'carried_aura_count', 'applied_aura_count',
     'knows_spell', 'spell_rank', 'first_rank_spell', 'spell_active', 'has_talent', 'talent_points', 'active_talent_spec', 'cooldown_ms', 'spell_cooldown_packet_ms', 'spell_cooldown_modify_count', 'sent_aura_amount',
@@ -179,12 +183,13 @@ METRICS = TIMELINE_METRICS | EVENT_TIME_METRICS | {
     'nearby_creature_count', 'nearest_creature_distance', 'nearby_creature_orientation', 'nearby_creature_facing_offset', 'nearby_creature_height',
     'map_creature_count',
     'map_creatures_below_floor',
-    'nearby_gameobject_at_client',
+    'nearby_gameobject_at_client', 'nearby_gameobject_client_activate',
     'voidportal_group',
     'carried_money', 'equipped_durability',
     'channel_object_entry',
     'quest_rewarded', 'has_achievement', 'has_title', 'spell_damage_taken', 'melee_damage_taken', 'spell_healing_taken',
-    'spell_hit_bonus_taken', 'rooted', 'stunned', 'school_prohibited', 'spell_cast_count', 'spell_go_count',
+    'spell_hit_bonus_taken', 'rooted', 'stunned', 'distracted', 'school_prohibited', 'spell_cast_count',
+    'spell_go_count',
     'cast_failure', 'guid_counter', 'game_time_ms',
     'stealth_detection', 'can_detect',
     'quest_status', 'quest_takeable', 'quest_objective_count', 'dialog_status',
@@ -202,7 +207,7 @@ METRICS = TIMELINE_METRICS | EVENT_TIME_METRICS | {
     'vehicle_base_entry', 'can_fly',
     'aura_amplitude_ms', 'melee_crit_chance', 'melee_crit_chance_refreshed', 'dodge_chance', 'parry_chance',
     'expertise', 'combat_rating',
-    'spell_modifier', 'spell_cast_time_ms', 'client_cast_time_ms', 'client_attributes', 'client_spell_targets', 'spell_max_range', 'spell_ignores_los', 'spell_max_stacks', 'spell_healing_done',
+    'spell_modifier', 'spell_cast_time_ms', 'client_cast_time_ms', 'client_attributes', 'client_spell_targets', 'spell_start_unit_target', 'spell_max_range', 'spell_ignores_los', 'spell_max_stacks', 'spell_healing_done',
     'spell_duration_ms',
     'aura_crit_chance', 'aura_script_value', 'melee_hit_chance', 'spell_hit_chance', 'spell_power',
     'spell_done_crit_chance', 'spell_taken_crit_chance', 'spell_done_crit_chance_scripted', 'ranged_taken_crit_chance',
@@ -215,10 +220,10 @@ METRICS = TIMELINE_METRICS | EVENT_TIME_METRICS | {
     'aoe_damage_taken', 'reputation', 'reputation_gain', 'spell_immune', 'spell_effect_immune', 'melee_attack_count',
     'melee_attacks_taken', 'melee_missed_taken', 'melee_attack_taken_last_ms',
     'melee_blocks_taken_count', 'melee_blocks_taken_total',
-    'spell_damage_count', 'spell_damage_total', 'spell_log_count', 'spell_absorb_total', 'spell_resist_total',
+    'spell_log_count', 'spell_absorb_total', 'spell_resist_total',
     'spell_damage_with_resist_total',
     'spell_resist_chance', 'spell_uses_armor',
-    'spell_heal_count', 'spell_heal_total', 'spell_effective_heal_total', 'spell_heal_absorb_total',
+    'spell_heal_absorb_total',
     'equipped_item', 'visible_item',
     'pet_aura_amount', 'pet_aura_amplitude_ms', 'pet_max_health', 'pet_stat', 'pet_health', 'pet_attack_power',
     'pet_melee_swings', 'pet_melee_crits', 'pet_melee_glancing', 'pet_melee_plain_count', 'pet_melee_plain_damage',
@@ -248,8 +253,7 @@ METRICS = TIMELINE_METRICS | EVENT_TIME_METRICS | {
 }
 MELEE_OUTCOME_METRICS = {'melee_damage_count', 'melee_damage_total'}
 MAX_VICTIM_STATE = 8
-SPELL_DAMAGE_METRICS = {'spell_damage_count', 'spell_damage_total'}
-PLAYER_STAT_METRICS = {
+PLAYER_STAT_METRICS = SPELL_DAMAGE_METRICS | SPELL_HEAL_METRICS | {
     'mana_regen', 'mana_regen_interrupted', 'resting', 'track_creature_type', 'free_for_all_pvp',
     'sent_mana_regen', 'sent_mana_regen_interrupted',
     'spell_go_count',
@@ -260,7 +264,7 @@ PLAYER_STAT_METRICS = {
     'pet_power', 'pet_max_power', 'spell_energize_count', 'spell_energize_total',
     'melee_crit_chance', 'melee_crit_chance_refreshed', 'dodge_chance', 'parry_chance', 'expertise',
     'combat_rating', 'combat_rating_bonus',
-    'spell_modifier', 'spell_cast_time_ms', 'client_cast_time_ms', 'client_attributes', 'client_spell_targets', 'spell_max_range', 'spell_ignores_los', 'spell_max_stacks', 'spell_healing_done',
+    'spell_modifier', 'spell_cast_time_ms', 'client_cast_time_ms', 'client_attributes', 'client_spell_targets', 'spell_start_unit_target', 'spell_max_range', 'spell_ignores_los', 'spell_max_stacks', 'spell_healing_done',
     'spell_duration_ms',
     'spell_family_flags',
     'melee_hit_chance', 'spell_power', 'healing_power', 'spell_done_crit_chance',
@@ -274,10 +278,10 @@ PLAYER_STAT_METRICS = {
     'aoe_damage_taken', 'reputation', 'reputation_gain', 'melee_attack_count',
     'melee_attacks_taken', 'melee_missed_taken', 'melee_attack_taken_last_ms',
     'melee_blocks_taken_count', 'melee_blocks_taken_total',
-    'spell_damage_count', 'spell_damage_total', 'spell_log_count', 'spell_absorb_total', 'spell_resist_total',
+    'spell_log_count', 'spell_absorb_total', 'spell_resist_total',
     'spell_damage_with_resist_total',
     'spell_resist_chance', 'spell_uses_armor',
-    'spell_heal_count', 'spell_heal_total', 'spell_effective_heal_total', 'spell_heal_absorb_total',
+    'spell_heal_absorb_total',
     'equipped_item', 'visible_item',
     'pet_aura_amount', 'pet_aura_amplitude_ms', 'pet_aura_duration_ms', 'pet_max_health', 'pet_stat', 'pet_health',
     'pet_attack_power',
@@ -645,7 +649,8 @@ def validate(scenario, clock=REAL_CLOCK):
          {'schema', 'name', 'players', 'creatures', 'steps', 'timeout_ms', 'location', 'contract', 'hour',
           'creature_scaling', 'ptr_character_copy', 'ptr_character_copy_interruption', 'vanity_ownership',
           'two_side', 'quest_log_size', 'max_player_level', 'chat_log', 'chat_log_max_pending',
-          'battleground_kill_xp', 'economy_log', 'dungeon_difficulty'},
+          'battleground_kill_xp', 'battleground_rank_catch_up', 'battleground_class_tuning_follow_lift',
+          'battleground_stat_term_parity', 'economy_log', 'dungeon_difficulty'},
          'scenario')
     schema = scenario['schema']
     require(type(schema) is int and schema in MAX_PLAYERS, 'Unsupported scenario schema')
@@ -659,6 +664,15 @@ def validate(scenario, clock=REAL_CLOCK):
         require(scenario.get('chat_log') is True, 'chat_log_max_pending needs chat_log')
         number(scenario['chat_log_max_pending'], 'chat_log_max_pending', 1, 1000000, True)
     require(type(scenario.get('battleground_kill_xp', False)) is bool, 'battleground_kill_xp must be boolean')
+    if 'battleground_rank_catch_up' in scenario:
+        rank_catch_up = scenario['battleground_rank_catch_up']
+        keys(rank_catch_up, set(), {'raise_below_top', 'lower_above_top'}, 'battleground_rank_catch_up')
+        for name, value in rank_catch_up.items():
+            require(type(value) is bool, f'battleground_rank_catch_up.{name} must be boolean')
+    require(type(scenario.get('battleground_class_tuning_follow_lift', False)) is bool,
+            'battleground_class_tuning_follow_lift must be boolean')
+    require(type(scenario.get('battleground_stat_term_parity', False)) is bool,
+            'battleground_stat_term_parity must be boolean')
     require(type(scenario.get('economy_log', False)) is bool, 'economy_log must be boolean')
     require(type(scenario.get('ptr_character_copy', False)) is bool, 'ptr_character_copy must be boolean')
     if 'ptr_character_copy_interruption' in scenario:
@@ -1345,6 +1359,8 @@ def validate(scenario, clock=REAL_CLOCK):
                 require(step['actor'] in player_ids, f'{where}: metric needs a player')
             if metric == 'victim':
                 require('target' in step, f'{where}: victim metric requires a target')
+            if metric == 'unit_target':
+                require(step.get('target') in actor_ids, f'{where}: unit_target metric needs the targeted unit')
             if metric == 'can_attack':
                 require(step.get('target') in actor_ids, f'{where}: can_attack metric needs the attacked unit')
                 if 'spell' in step:
@@ -1359,10 +1375,10 @@ def validate(scenario, clock=REAL_CLOCK):
             elif 'spells' in step:
                 require(False, f'{where}: spells only applies to carried_aura_count')
             if 'periodic' in step:
-                require(metric in {'spell_damage_done', 'spell_damage_taken', 'spell_healing_done',
-                                   'spell_healing_taken', 'spell_damage_total', 'spell_damage_count',
-                                   'spell_log_count', 'spell_absorb_total', 'spell_resist_total',
-                                   'spell_damage_with_resist_total'}
+                require(metric in SPELL_DAMAGE_METRICS | {'spell_damage_done', 'spell_damage_taken',
+                                                         'spell_healing_done', 'spell_healing_taken',
+                                                         'spell_log_count', 'spell_absorb_total',
+                                                         'spell_resist_total', 'spell_damage_with_resist_total'}
                         and type(step['periodic']) is bool,
                         f'{where}: periodic requires a damage/healing calculation and a boolean')
             require(metric in METRICS, f'{where}: unknown metric')
@@ -1526,7 +1542,7 @@ def validate(scenario, clock=REAL_CLOCK):
                     'skill_line_for_spell',
                     'spell_damage_done', 'spell_damage_taken', 'spell_healing_taken', 'spell_hit_bonus_taken',
                     'spell_cast_count', 'spell_go_count', 'spell_modifier', 'spell_cast_time_ms',
-                    'client_cast_time_ms', 'client_attributes', 'client_spell_targets',
+                    'client_cast_time_ms', 'client_attributes', 'client_spell_targets', 'spell_start_unit_target',
                     'spell_max_range', 'spell_ignores_los', 'spell_max_stacks', 'spell_duration_ms', 'spell_healing_done',
                     'spell_done_crit_chance',
                     'spell_family_flags',
@@ -1536,11 +1552,11 @@ def validate(scenario, clock=REAL_CLOCK):
                     'script_spell_damage_taken', 'spell_id_for_difficulty', 'script_periodic_damage_taken',
                     'script_heal_received', 'spell_effect_value', 'spell_effect_radius', 'spell_critical_damage',
                     'armor_reduced_damage', 'spell_calc_amount_hooks',
-                    'spell_immune', 'spell_effect_immune', 'spell_damage_count', 'spell_damage_total',
+                    'spell_immune', 'spell_effect_immune',
                     'spell_log_count', 'spell_absorb_total', 'spell_resist_total', 'spell_damage_with_resist_total',
-                    'spell_uses_armor', 'pet_aura_amount', 'pet_aura_amplitude_ms', 'spell_heal_count', 'spell_heal_total',
-                    'spell_effective_heal_total', 'spell_heal_absorb_total', 'spell_energize_count',
-                    'spell_energize_total', 'spell_proc_count', 'spell_proc_chance', 'spell_proc_cooldown_ms',
+                    'spell_uses_armor', 'pet_aura_amount', 'pet_aura_amplitude_ms', 'spell_heal_absorb_total',
+                    'spell_energize_count', 'spell_energize_total', 'spell_proc_count', 'spell_proc_chance',
+                    'spell_proc_cooldown_ms',
                     'aura_proc_rate',
                     'temporary_spell_replacement',
                     'cast_failure',
@@ -1549,7 +1565,7 @@ def validate(scenario, clock=REAL_CLOCK):
                     'spellbook_notify_id_mismatches', 'client_chat_lines_for',
                     'client_removals_keeping_buttons_for', 'client_placing_learns_for',
                     'client_placing_supersedes_for', 'client_spell_rank_for', 'client_spell_caster_aura_for',
-                    'client_spell_row_restored'}:
+                    'client_spell_row_restored'} | SPELL_DAMAGE_METRICS | SPELL_HEAL_METRICS:
                 require('spell' in step, f'{where}: metric needs spell')
                 if metric == 'spell_id_for_difficulty':
                     require('target' in step, f'{where}: spell_id_for_difficulty needs a target')
@@ -1569,9 +1585,8 @@ def validate(scenario, clock=REAL_CLOCK):
                             f'{where}: {key} only filters melee or spell damage events')
                     require(type(step[key]) is bool, f'{where}: {key} must be boolean')
             if 'caster_entry' in step:
-                require(metric in SPELL_DAMAGE_METRICS | {'spell_heal_count', 'spell_heal_total',
-                                                          'spell_effective_heal_total', 'spell_energize_count',
-                                                          'spell_energize_total'},
+                require(metric in SPELL_DAMAGE_METRICS | SPELL_HEAL_METRICS |
+                        {'spell_energize_count', 'spell_energize_total'},
                         f'{where}: caster_entry only filters spell damage or healing events')
                 require(not ({'entry', 'pet', 'caster'} & step.keys()),
                         f'{where}: caster_entry replaces the entry, pet and caster filters')
@@ -1585,9 +1600,8 @@ def validate(scenario, clock=REAL_CLOCK):
                 require(type(step['resisted']) is bool, f'{where}: resisted must be boolean')
             for key in ('pet', 'critical'):
                 if key in step:
-                    require(metric in {'spell_damage_count', 'spell_damage_total', 'spell_heal_count',
-                                       'spell_heal_total', 'spell_effective_heal_total', 'spell_log_count',
-                                       'spell_absorb_total', 'spell_resist_total'}
+                    require(metric in SPELL_DAMAGE_METRICS | SPELL_HEAL_METRICS |
+                            {'spell_log_count', 'spell_absorb_total', 'spell_resist_total'}
                             or (key == 'critical' and metric == 'spell_heal_absorb_total')
                             or (key == 'critical' and metric in MELEE_OUTCOME_METRICS | EVENT_TIME_METRICS
                                 | {'spell_damage_with_resist_total'})
@@ -1598,14 +1612,13 @@ def validate(scenario, clock=REAL_CLOCK):
                                                            'battleground_output_ratio', 'can_detect'}),
                             f'{where}: {key} only filters supported spell combat events')
                     require(type(step[key]) is bool, f'{where}: {key} must be boolean')
-            if metric in {'spell_go_count', 'spell_damage_count', 'spell_damage_total'} and 'entry' in step:
+            if metric in SPELL_DAMAGE_METRICS | {'spell_go_count'} and 'entry' in step:
                 number(step['entry'], f'{where}.entry', 1, 2**32 - 1, True)
                 require('pet' not in step, f'{where}: spell combat query selects either pet or entry')
-            if metric in {'spell_go_count', 'spell_damage_count', 'spell_damage_total'} and 'caster' in step:
+            if metric in SPELL_DAMAGE_METRICS | {'spell_go_count'} and 'caster' in step:
                 require('pet' not in step and 'entry' not in step, f'{where}: cast query selects one caster source')
             if 'target_pet' in step:
-                require(metric in {'spell_heal_count', 'spell_heal_total', 'spell_effective_heal_total',
-                                   'spell_energize_count', 'spell_energize_total'}
+                require(metric in SPELL_HEAL_METRICS | {'spell_energize_count', 'spell_energize_total'}
                         and step.get('target') in player_ids, f'{where}: target_pet needs a healing or energize target player')
                 require(type(step['target_pet']) is bool, f'{where}: target_pet must be boolean')
             if metric in {'spell_damage_done', 'melee_damage_done', 'spell_damage_taken', 'melee_damage_taken',
@@ -1968,6 +1981,8 @@ def validate(scenario, clock=REAL_CLOCK):
                 require(snapshots.get(step['relative_to']) == shape, f'{where}: missing or incompatible snapshot')
             if 'ratio_to' in step:
                 require(step['ratio_to'] in snapshots, f'{where}: missing ratio snapshot')
+            require(metric not in SPELL_EXTREMUM_METRICS or not {'relative_to', 'ratio_to'} & step.keys(),
+                    f'{where}: a spell extremum is not compared to a snapshot')
             if action == 'snapshot':
                 name = step['save_as']
                 require(isinstance(name, str) and ACTOR_ID.fullmatch(name), f'{where}: invalid snapshot name')
