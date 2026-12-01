@@ -2556,8 +2556,6 @@ public:
       {
         LOG_INFO("coa", "Refused known-entries upload of {} record(s) from {}: {} {} {}",
                  upload.size(), player->GetName(), refusal.Result, refusal.Learn, refusal.Detail);
-        if (refusal.Announce)
-          ChatHandler(player->GetSession()).SendSysMessage(refusal.Detail);
       }
       else
       {
@@ -2565,6 +2563,19 @@ public:
         if (learnsPaidRank)
           player->CastSpell(player, SPELL_TALENT_LEARNING_CUE, true);
       }
+    }
+    //By leewheel 20261201 老大要求：插件/作弊绕过客户端界面强行点不该点的天赋时，
+    //  服务端必须当场拒绝、当场清除（下面的 SendCharacterAdvancementKnownEntries 把服务端真实状态推回客户端），
+    //  并且明确告诉玩家：聊天框黄字 + 屏幕中央系统红字（SMSG_NOTIFICATION）双提示。
+    //  以前多数拒绝是静默的，玩家只看到红点不知道为什么。三种模式（自定义职业 / 暗月 / 自由选）都覆盖。
+    if (refusal.Result && std::strcmp(refusal.Result, "CA_UPDATE_ENTRIES_OK") != 0)
+    {
+      std::string detail = refusal.Detail.empty()
+          ? std::string("这项天赋不能这样点，已取消。")
+          : refusal.Detail;
+      ChatHandler handler(player->GetSession());
+      handler.SendSysMessage("|cffffd200[天赋]|r " + detail);   // 黄字：聊天框
+      handler.SendNotification("天赋点未被接受：" + detail);     // 红字：屏幕中央
     }
     SendCharacterAdvancementKnownEntries(player);
     WorldPacket result(SMSG_CHARACTER_ADVANCEMENT_UPDATE_ENTRIES_RESULT, 64);
