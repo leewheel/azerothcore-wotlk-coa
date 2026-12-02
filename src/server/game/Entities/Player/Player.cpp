@@ -8544,6 +8544,13 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
             return;
         }
 
+        if (GetMap()->IsScriptedPrivateInstance())
+        {
+            go->ForceValuesUpdateAtIndex(GAMEOBJECT_BYTES_1);
+            SendLootRelease(guid);
+            return;
+        }
+
         loot = &go->loot;
 
         // Xinef: loot was generated and respawntime has passed since then, allow to recreate loot
@@ -8746,6 +8753,12 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
 
         if (loot_type == LOOT_PICKPOCKETING)
         {
+            if (GetMap()->IsScriptedPrivateInstance())
+            {
+                SendLootRelease(guid);
+                return;
+            }
+
             if (!loot || loot->loot_type != LOOT_PICKPOCKETING)
             {
                 if (creature->CanGeneratePickPocketLoot())
