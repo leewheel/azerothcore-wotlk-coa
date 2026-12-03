@@ -99,9 +99,17 @@ void AnnounceCriminalKill(Player* criminal, Player* victim)
     if (!map || !place)
         return;
 
+    // By leewheel 20261202 新增功能汉化：罪犯击杀公告改为中文
+    // 区域名优先取中文本地化，没有中文才退回英文 —— 不能直接写死 LOCALE_enUS，
+    // 否则整句中文公告里会夹一个英文地名，玩家一眼就能看出没汉化干净。
+    char const* areaName = (place->area_name[LOCALE_zhCN] && place->area_name[LOCALE_zhCN][0])
+        ? place->area_name[LOCALE_zhCN] : place->area_name[LOCALE_enUS];
+    // 顺带去掉原串里重复的 {0}：那个占位符是「罪犯嫌疑」的图标，
+    // 原英文让它在句首连出现两次，公告开头会并排出现两个一样的图标。
     std::string const line = Acore::StringFormat(
-        "{0} |cffd97d1a[Criminal Intent]|r {0} |cffff0000{1}|r has slain |cff15a6ca{2}|r near you at {3}!",
-        CriminalIntentIcon, criminal->GetName(), victim->GetName(), place->area_name[LOCALE_enUS]);
+        "{0} |cffd97d1a[罪犯嫌疑]|r |cffff0000{1}|r 在 {3} 附近击杀了 |cff15a6ca{2}|r！",
+        CriminalIntentIcon, criminal->GetName(), victim->GetName(), areaName);
+    // End By leewheel
     uint32 const zone = victim->GetZoneId();
     for (MapReference const& reference : map->GetPlayers())
         if (Player* player = reference.GetSource();

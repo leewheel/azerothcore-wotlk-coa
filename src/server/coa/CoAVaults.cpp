@@ -2105,11 +2105,18 @@ class spell_coa_vaults_damage_aura : public AuraScript
         // 绑定该脚本的既有直伤法术也有 DoT 法术；直伤法术没有 periodic damage 光环，
         // 无条件注册会在启动校验期报 "did not match dbc effect data"，按光环存在性条件注册。
         // 注意：Register 期 AuraScript::GetSpellInfo() 走 m_aura 为空会崩，须用 m_scriptSpellId 查 sSpellMgr //By leewheel 2026年10月29日
-        if (SpellInfo const* info = sSpellMgr->GetSpellInfo(m_scriptSpellId))
-            if (info->HasAura(SPELL_AURA_PERIODIC_DAMAGE))
-                DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_coa_vaults_damage_aura::CalcTick, EFFECT_ALL, SPELL_AURA_PERIODIC_DAMAGE);
-        // 范围判定对直伤与 DoT 都成立（上游 14686 的修复），因此无条件注册。//By leewheel 20261203
-        DoCheckAreaTarget += AuraCheckAreaTargetFn(spell_coa_vaults_damage_aura::InsideQuake);
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(m_scriptSpellId);
+        if (!info)
+            return;
+        if (info->HasAura(SPELL_AURA_PERIODIC_DAMAGE))
+            DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_coa_vaults_damage_aura::CalcTick, EFFECT_ALL, SPELL_AURA_PERIODIC_DAMAGE);
+        //By leewheel 20261203 修 DCheckAreaTarget 启动告警：
+        //  InsideQuake 只在「地震」这一个技能上有意义（内部先判 BaseSpellId != SPELL_EARTHQUAKE 就直接放行）。
+        //  绑到全部 54 个直伤/DoT 技能上时，凡是自身没有范围光环的技能都会在启动校验期报
+        //  「Spell N of script spell_coa_vaults_damage does not have area aura effect - DoCheckAreaTarget won't be executed」。
+        //  因此只在确实是范围光环（area aura）的技能上注册，其余技能本就不需要这个判定。
+        if (info->HasAreaAuraEffect())
+            DoCheckAreaTarget += AuraCheckAreaTargetFn(spell_coa_vaults_damage_aura::InsideQuake);
     }
 };
 class spell_coa_vaults_void_wrath : public AuraScript

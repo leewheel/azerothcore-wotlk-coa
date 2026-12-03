@@ -302,7 +302,11 @@ void SendView(Player* player)
 
             SubCategory sub;
             sub.type = contract.type;
-            sub.name = DisplayName(contract.type);
+            //By leewheel 20261202 修复 bug_155：下发给召唤板界面的子分类名带上英文原始键，
+            //客户端靠其中的 heroic/mythic/normal/crawling 关键词归类，纯中文会导致纸条空白、接不了任务。
+            //聊天栏提示仍用纯中文的 DisplayName，不受影响。
+            sub.name = DisplayNameWithKey(contract.type);
+            //End By leewheel
             sub.minimumLevel = contract.minimumLevel;
             if (Quest const* quest = ChooseQuest(player, contract))
             {

@@ -465,9 +465,11 @@ namespace
         }
         if (settings.announceWinners)
         {
-            std::string message = Acore::StringFormat("Gallywix's Lottery: {} won the {}g{}s{}c jackpot!{}",
+            // By leewheel 20261202 还原汉化：开奖是全服喊话，必须中文
+            std::string message = Acore::StringFormat("加里维克斯的彩票：{} 赢走了 {}金{}银{}铜 的奖池！{}",
                 winnerName, drawRound.pot / 10000, drawRound.pot / 100 % 100, drawRound.pot % 100,
-                houseWin ? " The pot has been destroyed." : " The prize has been mailed to the winner.");
+                houseWin ? " 奖池已被销毁。" : " 奖金已通过邮件寄给中奖者。");
+            // End By leewheel
             sWorldSessionMgr->SendServerMessage(SERVER_MSG_STRING, message);
         }
         round = std::move(next);
@@ -946,9 +948,10 @@ namespace
                 stmt->SetData(3, uint16(0));
                 stmt->SetData(4, GallywixEntry);
                 stmt->SetData(5, entry.guid);
-                stmt->SetData(6, std::string("Gallywix's Lottery Ticket Refund"));
-                stmt->SetData(7, std::string("Your lottery tickets have been refunded. "
-                    "The full gold amount paid is enclosed."));
+                // By leewheel 20261202 还原汉化：退款邮件主题与正文
+                stmt->SetData(6, std::string("加里维克斯的彩票退款"));
+                stmt->SetData(7, std::string("你的彩票已退款，你支付的全部金币随信附上。"));
+                // End By leewheel
                 stmt->SetData(8, false);
                 stmt->SetData(9, uint32(now + 90 * DAY));
                 stmt->SetData(10, uint32(now));

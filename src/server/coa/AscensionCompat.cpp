@@ -4671,7 +4671,20 @@ private:
   struct ClientSpellText {
     std::string Description;
     std::string ToolTip;
+    //By leewheel 20261203 中文说明与提示单独存放，按会话语言选用；英文客户端仍读 Description/ToolTip。
+    std::string DescriptionChs;
+    std::string ToolTipChs;
+    //End By leewheel
   };
+  //By leewheel 20261203 coa_client_spell_name：只管名字类两列，字段名与 Spell.dbc 完全一致。
+  //   Name         -> DBC 136 Name
+  //   NameSubtext  -> DBC 153 NameSubtext（等级后缀，例如「等级 6」）
+  // 说明类（170 Description / 187 AuraDescription）走 coa_client_spell_description，两张表不重叠。
+  struct ClientSpellLocaleText {
+    std::string Name;
+    std::string NameSubtext;
+  };
+  //End By leewheel
 
   static constexpr std::size_t SPELL_WIRE_SLOT(uint32 field) {
     return field < SPELL_NAME_FIELD
@@ -5215,15 +5228,69 @@ private:
     return SendRowPacket(player, packet);
   }
 
+  //By leewheel 20261203 本语言技能文本缓存：首次用到某语言时读一次表，之后直接取，
+  // 避免每下发一行都查库（一个会话要下发上千行）。
+  mutable std::unordered_map<LocaleConstant, std::unordered_map<uint32, ClientSpellLocaleText>> spellNamesCache;
+  // 说明类的中文列与语言无关（只有中文列），一次加载即可。
+  mutable std::unordered_map<uint32, ClientSpellText> clientDescriptionTexts;
+  //End By leewheel
+  std::unordered_map<uint32, ClientSpellLocaleText> const& SpellNamesFor(LocaleConstant locale) const
+  {
+    auto it = spellNamesCache.find(locale);
+    if (it == spellNamesCache.end())
+      it = spellNamesCache.emplace(locale, LoadClientSpellNames(locale)).first;
+    return it->second;
+  }
+
   std::size_t SendSpellRow(Player *player, SpellPatchRow const &row) const {
     WorldPacket packet(SMSG_PATCH_SPELL,
                        row.Values.size() * sizeof(uint32) + 1024);
     for (uint32 value : row.Values)
       packet << value;
-    for (std::string const &text : row.Strings)
-      AppendSizedString(packet, text);
+    //By leewheel 20261203 按客户端会话语言选文本，两张表分工：
+    //  名字类（0 名称 / 2 等级后缀）-> coa_client_spell_name 的 zhCN 行
+    //  说明类（1 说明 / 3 光环说明）-> coa_client_spell_description 的 DescriptionChs / ToolTipChs
+    //  都没有则回落 DBC 的 zhCN 槽，再没有就用 DBC 的 enUS 原文。
+    //  英文会话永远只看英文列与 enUS，绝不显示中文。
+    //By leewheel 20261203 回退：不再动服务端的语言判断。
+    //  老大明确：客户端语言由客户端的 WTF 设置决定，服务端不应据此改语言；
+    //  且机器人施法必须读 DBC 的英文列，服务端语言一旦被改动会导致机器人不施法。
+    //  这里恢复原有取法，不做任何服务端语言层面的变更。
+    LocaleConstant const clientLocale =
+        player->GetSession() ? player->GetSession()->GetSessionDbLocaleIndex() : LOCALE_enUS;
+    bool const useZh = clientLocale == LOCALE_zhCN || clientLocale == LOCALE_zhTW;
+    auto const& names = SpellNamesFor(clientLocale);
+    auto nameIt = names.find(row.Values[0]);
+    ClientSpellLocaleText const* nameRow = (nameIt != names.end()) ? &nameIt->second : nullptr;
+    auto const descIt = clientDescriptionTexts.find(row.Values[0]);
+    ClientSpellText const* descRow = (descIt != clientDescriptionTexts.end()) ? &descIt->second : nullptr;
+    for (std::size_t i = 0; i < row.Strings.size(); ++i)
+    {
+      std::string const* pick = nullptr;
+      if (i == 0 || i == 2)
+      {
+        // 名字类：只认新表，且只在中文会话生效（英文会话不查表）
+        if (nameRow)
+        {
+          std::string const* fromTable = (i == 0) ? &nameRow->Name : &nameRow->NameSubtext;
+          if (!fromTable->empty())
+            pick = fromTable;
+        }
+      }
+      else if (useZh && descRow)
+      {
+        // 说明类：中文列只在中文会话生效；英文会话跳过，改用下面的英文原值
+        std::string const* fromTable = (i == 1) ? &descRow->DescriptionChs : &descRow->ToolTipChs;
+        if (fromTable && !fromTable->empty())
+          pick = fromTable;
+      }
+      if (!pick && useZh && i < row.StringsZh.size() && !row.StringsZh[i].empty())
+        pick = &row.StringsZh[i];
+      AppendSizedString(packet, pick ? *pick : row.Strings[i]);
+    }
     return SendRowPacket(player, packet);
   }
+  //End By leewheel
 
   std::size_t SendSuperTrackRow(Player *player,
                                 SuperTrackPatchRow const &row) const {
@@ -5619,6 +5686,9 @@ private:
       std::sort(_rows.ItemCapacityOrder.begin(), _rows.ItemCapacityOrder.end(),
           [this](std::size_t left, std::size_t right) { return _rows.Items[left][0] > _rows.Items[right][0]; });
       _rows.Spells = BuildSpellPatchRows();
+      //By leewheel 20261203 说明类中文列（DescriptionChs / ToolTipChs）加载进下发缓存。
+      clientDescriptionTexts = LoadClientSpellDescriptions();
+      //End By leewheel
       for (std::size_t index = 0; index < _rows.Spells.size(); ++index)
         _rows.SpellRowIndexById.emplace(_rows.Spells[index].Values[0], index);
       _rows.SuperTracks = LoadSuperTrackPatchRows();
@@ -6039,6 +6109,17 @@ private:
       requested.insert(id);
       descriptionIds.insert(id);
     }
+    //By leewheel 20261203 coa_client_spell_name 里的技能同样必须进下发集合，
+    // 否则只在名字表里有行的技能不会被构造、登录时不下发，中文名等于没写。
+    // 中英两种语言的 ID 都要收：英文会话不下发中文，但这一行仍要存在（承载其它字段补丁）。
+    for (LocaleConstant const locale : {LOCALE_enUS, LOCALE_zhCN, LOCALE_zhTW})
+      for (auto const& [id, text] : LoadClientSpellNames(locale))
+      {
+        requested.insert(id);
+        // 进 descriptionIds -> RequiresRegistration=false -> 登录时无条件下发，不依赖 Delivery 注册
+        descriptionIds.insert(id);
+      }
+    //End By leewheel
     std::vector<SpellPatchRow> rows = LoadSqlSpellPatchRows(requested);
     std::unordered_map<uint32, std::size_t> overridden;
     for (std::size_t index = 0; index < rows.size(); ++index)
@@ -6114,9 +6195,17 @@ private:
         }
         if (description != descriptions.end())
         {
-          row.Strings[SPELL_WIRE_DESCRIPTION] = description->second.Description;
+          //By leewheel 20261203 英文列写 Strings（enUS 槽），中文列写 StringsZh，两者分开。
+          // 中文绝不写进 Strings，否则英文客户端会看到中文。
+          if (!description->second.Description.empty())
+            row.Strings[SPELL_WIRE_DESCRIPTION] = description->second.Description;
           if (!description->second.ToolTip.empty())
             row.Strings[SPELL_WIRE_TOOLTIP] = description->second.ToolTip;
+          if (!description->second.DescriptionChs.empty())
+            row.StringsZh[SPELL_WIRE_DESCRIPTION] = description->second.DescriptionChs;
+          if (!description->second.ToolTipChs.empty())
+            row.StringsZh[SPELL_WIRE_TOOLTIP] = description->second.ToolTipChs;
+          //End By leewheel
           descriptions.erase(description);
         }
         if (redirectsExclusion)
@@ -6147,6 +6236,13 @@ private:
         rows[index].Strings[SPELL_WIRE_DESCRIPTION] = description->second.Description;
         if (!description->second.ToolTip.empty())
           rows[index].Strings[SPELL_WIRE_TOOLTIP] = description->second.ToolTip;
+        //By leewheel 20261203 中文说明写进 StringsZh，由 SendSpellRow 按会话语言选用。
+        // 不再把中文写进 Strings（enUS 槽），否则英文客户端会看到中文。
+        if (!description->second.DescriptionChs.empty())
+          rows[index].StringsZh[SPELL_WIRE_DESCRIPTION] = description->second.DescriptionChs;
+        if (!description->second.ToolTipChs.empty())
+          rows[index].StringsZh[SPELL_WIRE_TOOLTIP] = description->second.ToolTipChs;
+        //End By leewheel
         descriptions.erase(description);
       }
     }
@@ -6179,21 +6275,53 @@ private:
 
   static std::unordered_map<uint32, ClientSpellText> LoadClientSpellDescriptions() {
     std::unordered_map<uint32, ClientSpellText> descriptions;
-    PreparedQueryResult result = WorldDatabase.Query(
-        WorldDatabase.GetPreparedStatement(WORLD_SEL_CLIENT_SPELL_DESCRIPTIONS));
-    if (!result)
+    //By leewheel 20261203 一次查询读四列（含老大新增的 DescriptionChs / ToolTipChs）。
+    // 中文列只在中文会话下发，见 SendSpellRow。
+    QueryResult raw = WorldDatabase.Query(
+        "SELECT `ID`, `Description`, `ToolTip`, `DescriptionChs`, `ToolTipChs` "
+        "FROM `coa_client_spell_description`");
+    if (!raw)
       return descriptions;
-
     do {
-      Field const *fields = result->Fetch();
+      Field const *fields = raw->Fetch();
       ClientSpellText &text = descriptions[fields[0].Get<uint32>()];
-      text.Description = fields[1].Get<std::string>();
+      if (!fields[1].IsNull())
+        text.Description = fields[1].Get<std::string>();
       if (!fields[2].IsNull())
         text.ToolTip = fields[2].Get<std::string>();
-    } while (result->NextRow());
-
+      if (!fields[3].IsNull())
+        text.DescriptionChs = fields[3].Get<std::string>();
+      if (!fields[4].IsNull())
+        text.ToolTipChs = fields[4].Get<std::string>();
+    } while (raw->NextRow());
     return descriptions;
+    //End By leewheel
   }
+
+  //By leewheel 20261203 读 coa_client_spell_name：只管名字类两列（Name / NameSubtext）。
+  // 只查本会话语言的行，避免每次下发都遍历全部语言；查不到就回落 DBC。
+  static std::unordered_map<uint32, ClientSpellLocaleText> LoadClientSpellNames(LocaleConstant locale)
+  {
+    std::unordered_map<uint32, ClientSpellLocaleText> names;
+    if (locale == LOCALE_enUS)
+      return names;   // 英文会话直接用 DBC 原文，不查表
+    char const* code = (locale == LOCALE_zhCN) ? "zhCN" : (locale == LOCALE_zhTW ? "zhTW" : nullptr);
+    if (!code)
+      return names;
+    if (QueryResult result = WorldDatabase.Query(
+            "SELECT `ID`, `Name`, `NameSubtext` "
+            "FROM `coa_client_spell_name` WHERE `Locale` = '{}'", code))
+    {
+      do {
+        Field const* fields = result->Fetch();
+        ClientSpellLocaleText& text = names[fields[0].Get<uint32>()];
+        if (!fields[1].IsNull()) text.Name = fields[1].Get<std::string>();
+        if (!fields[2].IsNull()) text.NameSubtext = fields[2].Get<std::string>();
+      } while (result->NextRow());
+    }
+    return names;
+  }
+  //End By leewheel
 
   static std::vector<ItemDisplayInfoPatchRow> LoadItemDisplayInfoPatchRows() {
     std::vector<ItemDisplayInfoPatchRow> rows;

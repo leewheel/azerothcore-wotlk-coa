@@ -212,6 +212,29 @@ inline std::string DisplayName(std::string_view type)
     return name;
 }
 
+//By leewheel 20261202 修复 bug_155：召唤板子分类名「中文 + 英文原始键」并存
+// 客户端的召唤板界面（AscensionUI/Gossips/CallBoardCore.lua 第 421-431 行）在给合约归类时，
+// 用 string.find 在子分类显示名里找 heroic / mythic / normal / crawling 这些英文关键词。
+// 2026-11-05 把合约类型名全改成纯中文之后，这些关键词一个都匹配不上，
+// 子分类归不了类，玩家看到的就是一排空白纸条 —— 接不了任务，只能付钱完成。
+// 这个函数给界面用的名字补上原始英文类型键（括号包裹），
+// 玩家看着仍是中文，客户端的关键词匹配也能重新命中；聊天栏提示继续用纯中文的 DisplayName。
+inline std::string DisplayNameWithKey(std::string_view type)
+{
+    // 未登记中文名的类型，DisplayName 走驼峰拆词后仍是纯英文（如 "Vanilla Normal Dungeon Crawling"），
+    // 客户端关键词本来就能命中，不必再补一遍原始键。
+    std::string name = DisplayName(type);
+    bool const hasChinese = std::any_of(name.begin(), name.end(),
+        [](unsigned char c) { return c >= 0x80; });
+    if (!hasChinese)
+        return name;
+    name += " (";
+    name += std::string(type);
+    name += ")";
+    return name;
+}
+//End By leewheel
+
 struct RewardItem
 {
     std::uint32_t itemId = 0;
