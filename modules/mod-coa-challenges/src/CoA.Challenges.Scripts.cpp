@@ -1618,6 +1618,7 @@ namespace CoAChallenges
                 return;
             uint32 guid = player->GetGUID().GetCounter();
             trans->Append("DELETE FROM coa_challenge_failure WHERE guid = {}", guid);
+            trans->Append("DELETE FROM coa_challenge_failure_snapshot WHERE guid = {}", guid);
             for (uint32 challengeId : ActiveChallenges(guid))
                 if (IsPrestigeChallenge(challengeId))
                     trans->Append("DELETE FROM coa_character_objective WHERE guid = {} AND challengeId = {}",
@@ -1630,9 +1631,6 @@ namespace CoAChallenges
             {
                 uint32 const guid = player->GetGUID().GetCounter();
                 ClearPermaDeathFailureCache(guid);
-                auto* snapshots = CharacterDatabase.GetPreparedStatement(CHAR_DEL_COA_CHALLENGE_FAILURE_SNAPSHOTS);
-                snapshots->SetData(0, guid);
-                CharacterDatabase.DirectExecute(snapshots);
                 SendFailureList(player);
                 SendCriteriaState(player);
             }
