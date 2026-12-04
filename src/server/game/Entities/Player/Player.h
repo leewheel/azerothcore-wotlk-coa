@@ -2302,6 +2302,8 @@ public:
     bool GetsRecruitAFriendBonus(bool forXP);
     // By leewheel 20261126 保留本地外置实现（要同时维护 PLAYER_FIELD_BYTES 标志），并并入上游 #4908 的判定
     [[nodiscard]] static bool IsKillXPAuraEffect(AuraEffect const* effect);
+    bool GetsRecruitAFriendXPBonus(PlayerXPSource xpSource);
+    [[nodiscard]] static uint32 RecruitAFriendBonusXP(uint32 xp) { return xp / 2; }
     uint8 GetGrantableLevels() const { return m_grantableLevels; }
     void SetGrantableLevels(uint8 val);
 
