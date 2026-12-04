@@ -448,6 +448,7 @@ void AddSC_AscensionBloodmageInfuse();
 void AddSC_AscensionBloodmageVitality();
 void AddSC_AscensionTankStanceCritReduction();
 void AddSC_AscensionBattleResurrection();
+void AddSC_AscensionRaidEncounter();
 void AddSC_AscensionBloodmageProcs();
 void AddSC_AscensionTierSetDungeonBonuses();
 void AddSC_AscensionTierSetHarvest();
@@ -765,6 +766,7 @@ void AddCoAScripts()
     AddSC_AscensionBloodmageVitality();
     AddSC_AscensionTankStanceCritReduction();
     AddSC_AscensionBattleResurrection();
+    AddSC_AscensionRaidEncounter();
     AddSC_AscensionBloodmageProcs();
     AddSC_AscensionTierSetDungeonBonuses();
     AddSC_AscensionTierSetHarvest();
