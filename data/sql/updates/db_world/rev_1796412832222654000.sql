@@ -1,3 +1,13 @@
+-- By leewheel 20261205
+-- 副本套装效果修复：这几件套装的触发用假法术（proc dummy）在 Spell.dbc 里 ProcFlags 为 0，
+-- 又没有 spell_proc 记录，于是 SpellMgr::LoadSpellProcs 直接跳过，效果永远不触发。
+-- Chance 保持 0，让加载器用记录自身的 ProcChance。
+--   823714 死灵套 3 件「施放伤害法术」：照恐惧之心 3 件（823716）那行，flags 69632
+--   823713 虔诚套 3 件「治疗生命低于 50% 的目标」：直接治疗与治疗跳数，flags 279552
+--   823721 野性之心 3 件「直接治疗生命低于 50% 的目标」：只算直接治疗，flags 17408
+--   823724 食尸鬼套 / 823742 亡骨套 3 件「首次命中敌人」：任意落地伤害命中，flags 69972
+-- End By leewheel
+-- 以下为上游原始说明，保留备查：
 -- Dungeon set bonuses whose proc dummies carry Spell.dbc ProcFlags 0 and had no spell_proc row, so
 -- SpellMgr::LoadSpellProcs skipped them and they never procced. Chance stays 0 so the loader uses each record's own
 -- ProcChance.
