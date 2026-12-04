@@ -2161,6 +2161,47 @@ public:
     return true;
   }
 
+  //By leewheel 20261204 bug_175：重置天赋后剔除非法天赋条目。
+  //  判据与 ApplyKnownEntriesUpload 完全一致：付费条目（AECost/TECost）与可自由选择的组不动，
+  //  其余条目若既不能自动授予、也没有实际学会对应技能，就是非法点，必须清零并把穴位移除。
+  uint32 PruneIllegalTalentEntries(Player* player)
+  {
+    // wildcard / freepick 的条目由各自的模块维护，这里只清普通 CoA 职业的残留
+    if (AscensionWildcard::IsWildcardHero(player) || AscensionFreepick::HasFreepickBuild(player))
+      return 0;
+    if (!IsAscensionCustomClass(player))
+      return 0;
+    uint32 const activeSpec = ActiveSlot(player);
+    uint32 pruned = 0;
+    std::vector<AscensionCoATalentState::KnownEntry> const known = KnownTalentEntries(player);
+    for (AscensionCoATalentState::KnownEntry const& item : known)
+    {
+      AscensionCompatData::CoATalentEntry const* entry = FindTalentEntry(item.EntryId);
+      if (!entry || !item.Rank || entry->ClassId != player->getClass())
+        continue;
+      // 付费与自由选择组由 ResetPaidTalents / 正常流程管理，这里不碰
+      if (entry->AECost || entry->TECost || GetSelectableFreeGroup(entry->EntryId))
+        continue;
+      if (CanGrantAutomaticEntry(player, *entry, activeSpec))
+        continue;
+      // 无法自动授予：把残留的技能移除，并按 0 级写回，客户端下一次同步就看不到这点
+      for (uint32 spellId : entry->SpellIds)
+        if (spellId && player->HasSpell(spellId))
+          player->removeSpell(spellId, SPEC_MASK_ALL, false);
+      std::string pruneError;
+      SetTalentRank(player, *entry, 0, pruneError, false);
+      ++pruned;
+      LOG_INFO("coa", "Pruned illegal CoA talent entry {} for {} (rank {} -> 0)", entry->EntryId,
+               player->GetName(), item.Rank);
+    }
+    if (pruned)
+    {
+      StorePurchasedRanks(player);
+      SynchronizeProgression(player);
+    }
+    return pruned;
+  }
+
   char const* PurgeTalents(Player* player)
   {
     bool const anyPaid = std::any_of(AscensionCompatData::CoATalentEntries.begin(),
@@ -2514,6 +2555,12 @@ public:
       }
       WorldPacket result(SMSG_CHARACTER_ADVANCEMENT_PURGE_TALENTS_RESULT, 40);
       result << PurgeTalents(player);
+      //By leewheel 20261204 bug_175：重置天赋只清「付费天赋」，非法的成长条目（如 800505/805508
+      //  这类本该由客户端自动授予、却被点上一级的条目）会留在 KnownEntries 里，
+      //  紧接着 SendCharacterAdvancementKnownEntries 又把它们推回客户端，玩家就看到
+      //  「重置了天赋，怎么还有两个天赋各点了一点」。这里在重置后立刻剔除非法条目。
+      PruneIllegalTalentEntries(player);
+      //End By leewheel
       SendCharacterAdvancementKnownEntries(player);
       player->SendDirectMessage(&result);
     }
