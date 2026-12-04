@@ -1,8 +1,10 @@
--- CoA Elwynn quests from rev_20260923_01 had empty progress and reward texts, so their enders opened empty windows:
--- 254106 'Enchant the Mineral' (Kitta Firewind 11072), 254107 'Unexpected Results' and 254108 'Final Dig'
--- (Agent Serina Vale 996114), 100071 'Defias Disruption' (Melika Isenstrider 6778) and 254041 'Report To The General'
--- (General Marcus Jonathan 466). No capture of the original lines exists (the quest cache does not store them);
--- these texts are newly written to match the quests' descriptions.
+-- By leewheel 20261204
+-- 修复：艾尔文森林几个任务的进度与交付文本为空，交任务时弹出空白窗口。
+-- 涉及 254106「附魔矿物」(Kitta Firewind 11072)、254107「意外结果」与 254108「最后的挖掘」
+-- (Agent Serina Vale 996114)、100071「迪菲亚暴动」(Melika Isenstrider 6778)、
+-- 254041「向将军报告」(General Marcus Jonathan 466)。
+-- 原始台词没有存档（任务缓存不保存），这批文本按任务描述新写，并已汉化为简体中文。
+-- End By leewheel
 DELETE FROM `quest_request_items` WHERE `ID` IN (254106, 254107, 254108, 100071);
 INSERT INTO `quest_request_items` (`ID`, `EmoteOnComplete`, `EmoteOnIncomplete`, `CompletionText`, `VerifiedBuild`) VALUES
 (254106, 0, 0, 'A fragment from the Jasperlode Mine? Theocritus mentioned something of the sort. Do you have it with you, $N?', 0),

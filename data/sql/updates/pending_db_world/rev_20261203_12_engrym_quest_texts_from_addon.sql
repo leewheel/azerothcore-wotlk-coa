@@ -1,8 +1,10 @@
--- #13780 #13782 Engrym (164472) showed empty progress and turn-in windows for A Friend in Hell (175186), Ashenshade
--- (175187) and Ketheric, the Cruel (175188): no world database, live export, SUB, AscensionDB or Descension source
--- holds their texts. These are the realm's English as carried by the AscensionES translation addon (HideXs/AscensionES
--- a85da82fab, 2026-08-19, data/Quests.lua, fields pEN and cEN), the source rev_20261108_9969 used for the other Pale
--- Reach quests. Emotes are unknown and left at 0.
+-- By leewheel 20261204
+-- 修复：Engrym（164472）的三个任务「地狱中的朋友」(175186)、「灰影」(175187)、
+-- 「残忍的凯瑟里克」(175188) 的任务进度与交付窗口全空（#13780 #13782）。
+-- 原文来自 AscensionES 翻译插件（HideXs/AscensionES a85da82fab, 2026-08-19,
+-- data/Quests.lua 的 pEN/cEN 字段），与苍白荒地其它任务同源 rev_20261108_9969。
+-- 表情未知，保持 0；本档已按项目规则汉化为简体中文。
+-- End By leewheel
 DELETE FROM `quest_request_items` WHERE `ID` IN (175186, 175187, 175188);
 INSERT INTO `quest_request_items` (`ID`, `EmoteOnComplete`, `EmoteOnIncomplete`, `CompletionText`, `VerifiedBuild`) VALUES
 (175186, 0, 0, '<The dwarf''s ember-like eyes cast a frightened glance in your direction.>', 0),

@@ -13,12 +13,16 @@
 -- 这些都是常规增益/减益技能，同类效果不应叠加，所以叠加规则取 1（不叠加）。
 -- 只补规则行，不动 spell_group 里的成员。
 --
+-- 幂等：用 ON DUPLICATE KEY UPDATE。若库里已经有这几行（例如重试更新、或本脚本被执行两次），
+-- 直接覆盖成同样的值而不会报 Duplicate entry（2026-12-03 实弹：首次导入中断后重试即踩此坑）。
+--
 -- By leewheel 20261203
 
 INSERT INTO `spell_group_stack_rules` (`group_id`, `stack_rule`) VALUES
 (1075, 1),
 (1077, 1),
 (1079, 1),
-(1080, 1);
+(1080, 1)
+ON DUPLICATE KEY UPDATE `stack_rule` = VALUES(`stack_rule`);
 
 -- End By leewheel
