@@ -1535,4 +1535,20 @@ CoA.ChatLog.IgnoreChannelMessagesStartingWith = "LC1: LCPOI1: LCR1 LCRD1 LCS3; P
 CoA.EconomyLog.Enable = 0
 # 经济日志保留天数，超期的行会被定期清理。
 CoA.EconomyLog.KeepDays = 90
+#By leewheel 20261206 合入上游 Ping 功能（队伍标记），配置说明改为中文
+# 队伍标记：客户端支持标记协议（操作码 0x8F8-0x8FE）时，在队友之间转发标记。全部可热重载。
+# Enable：1 在支持的队友之间转发标记；0 收到 HELLO 时回应「已关闭」。
+CoA.Ping.Enable = 0
+# Throttle.Burst：Throttle.WindowMs 时间窗内一名玩家可发送的标记次数（至少 1）。
+CoA.Ping.Throttle.Burst = 2
+# Throttle.WindowMs：标记节流的统计窗口，单位毫秒（至少 1；填 0 按 1 处理）。
+CoA.Ping.Throttle.WindowMs = 3000
+# Throttle.CooldownMs：用尽突发次数后，玩家不能标记的冷却时间，单位毫秒。
+CoA.Ping.Throttle.CooldownMs = 3000
+# DurationMs：单位或地点标记在接收方屏幕上的停留时间，单位毫秒。
+CoA.Ping.DurationMs = 5000
+# ActionDurationMs：技能或物品冷却标记在接收方屏幕上的停留时间，单位毫秒。
+CoA.Ping.ActionDurationMs = 4000
+# MaxPointDistance：地点标记相对发送者的有效距离，单位码。
+CoA.Ping.MaxPointDistance = 300
 #End By leewheel
