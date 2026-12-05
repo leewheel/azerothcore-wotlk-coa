@@ -8,7 +8,6 @@
 /modules/*
 !/modules/mod-coa-change-potions/
 !/modules/mod-coa-mythic-plus/
-!/modules/mod-worldforged-upgrades/
 !/modules/mod-cfbg/
 !/modules/*.md
 !/modules/*.sh
@@ -137,7 +136,6 @@ __pycache__/
 !/modules/mod-manastorm-endless/
 !/modules/mod-portablemail/
 !/modules/mod-craftsmans-codex/
-!/modules/mod-junk-to-gold/
 !/modules/mod-spellbook/
 !/modules/mod-destiny-weaver/
 !/modules/mod-treasure-keeper/
@@ -150,16 +148,10 @@ __pycache__/
 !/modules/mod-scrolls-of-retreat/
 !/modules/mod-coa-prestige/
 !/modules/mod-coa-lottery/
-!/modules/mod-dynamic-xp/
 !/modules/mod-woodworking/
 !/modules/mod-portable-sawmill/
 !/modules/mod-coa-legendary-items/
 !/modules/mod-ethereal-bazaar/
 
-# Local Manastorm test runtime and duplicate client staging copies
+# Local Manastorm test runtime
 /ManastormTestRepack/
-/modules/mod-manastorm-endless/client/Corrected Addons Needs to get added to patch b/
-
-# Unrelated legacy client override; not part of the four-file Manastorm package
-/modules/mod-manastorm-endless/client/overlay/Interface/FrameXML/StaticPopup.lua
-
