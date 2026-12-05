@@ -1,3 +1,5 @@
+-- By leewheel 20261206
+-- 把 CoA 职业的基础被动「坚韧体质」从旧法术 552011 迁到 560034（源自上游 12-05 修复）。
 -- Migrate CoA class baseline passive Resilient Constitution from Bronzebeard (552011) to CoA (560034).
 DELETE FROM `playercreateinfo_spell_custom` WHERE `Spell` IN (552011, 560034) AND (`classmask` & 4294965248) != 0;
 INSERT INTO `playercreateinfo_spell_custom` (`racemask`, `classmask`, `Spell`, `Note`)
@@ -48,3 +50,4 @@ VALUES
 (900030, 560034, 2, 0, 0, 0, 0, 0, 1),
 (900031, 560034, 2, 0, 0, 0, 0, 0, 1),
 (900032, 560034, 2, 0, 0, 0, 0, 0, 1);
+-- End By leewheel

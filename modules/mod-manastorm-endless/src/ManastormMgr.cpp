@@ -5356,10 +5356,9 @@ void ManastormMgr::GrantBaselineRunItems(
                 itemId,
                 playerGuid);
 
+            //By leewheel 20261206 玩家可见提示改为中文
             player->SendSystemMessage(
-                "Manastorm: I could not place one "
-                "of your Manastorm tools in your bags. "
-                "Make sure you have free inventory space.");
+                "无尽试炼：无法把一件试炼工具放进你的背包，请留出空余格子。");
         }
         else
         {
@@ -6273,7 +6272,7 @@ bool ManastormMgr::PrepareStage(
                 true))
         {
             error =
-                "A member could not transfer to the private Manastorm instance.";
+                "有队员无法进入无尽试炼的专属副本。"; //By leewheel 20261206
 
             return false;
         }
@@ -6432,7 +6431,7 @@ bool ManastormMgr::TransferMemberToCurrentStage(
             true))
     {
         error =
-            "The member could not transfer to the next Manastorm stage.";
+            "队员无法进入下一阶段。"; //By leewheel 20261206
 
         return false;
     }
@@ -10319,7 +10318,7 @@ bool ManastormMgr::UseStagePortal(
 
             error =
                 transitionError.empty()
-                ? "The next Manastorm stage could not be prepared."
+                ? "无法准备下一阶段。" //By leewheel 20261206
                 : transitionError;
 
             FailRun(

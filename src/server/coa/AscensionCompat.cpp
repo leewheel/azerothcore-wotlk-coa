@@ -10687,7 +10687,7 @@ public:
     if (handler->GetPlayer() != target)
       ChatHandler(target->GetSession())
           .SendSysMessage(
-              "You have been granted the Mystic Altar vanity items.");
+              "你已获得秘法祭坛外观物品。"); //By leewheel 20261206
     return true;
   }
 

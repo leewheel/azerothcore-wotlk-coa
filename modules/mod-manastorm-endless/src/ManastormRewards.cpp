@@ -2287,7 +2287,7 @@ bool ManastormRewards::PrepareItemDelivery(
                 ")";
         }
 
-        mail.body = "Rewards earned by completing Manastorm stages.";
+        mail.body = "完成无尽试炼阶段所获得的奖励。"; //By leewheel 20261206
 
         mail.deliver_time =
             GameTime::GetGameTime()

@@ -1,3 +1,5 @@
+-- By leewheel 20261206
+-- 血铸装备：恢复 85 件低等级装备的属性（源自上游 12-05 修复）。
 -- Bloodforged items: restore stat lines for 85 low-level items (84 in coa_bloodforged_catalogue plus
 -- Bloodforged Dragon's Call via Bloody Jar) that carried stats scaled from their level-60 @Heroic Dungeon@
 -- (155xxxx/156xxxx) twins instead of Ascension's ~85% conversion from their Classic base items, preserving
@@ -258,3 +260,4 @@ UPDATE `item_template` SET `stat_type1` = 5, `stat_value1` = 9, `stat_type2` = 7
 
 -- Bloodforged Branded Leather Bracers
 UPDATE `item_template` SET `stat_type1` = 7, `stat_value1` = 5, `stat_type2` = 38, `stat_value2` = 17, `stat_type3` = 0, `stat_value3` = 0, `stat_type4` = 0, `stat_value4` = 0, `stat_type5` = 0, `stat_value5` = 0, `stat_type6` = 0, `stat_value6` = 0, `stat_type7` = 0, `stat_value7` = 0, `stat_type8` = 0, `stat_value8` = 0, `stat_type9` = 0, `stat_value9` = 0, `stat_type10` = 0, `stat_value10` = 0 WHERE `entry` = 6019508;
+-- End By leewheel
