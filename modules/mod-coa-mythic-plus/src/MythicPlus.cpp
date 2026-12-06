@@ -214,6 +214,13 @@ namespace
         // GM commands added by the upstream merge (2026-10-23).
         STR_GM_NO_RUN_THERE          = 87, // No Mythic+ run is under way there.
         STR_GM_OVERTIME              = 88, // Mythic+: {} s of {} s elapsed.
+
+        // Staged release (upstream #15022). Ids 89-90 are the keystone level cap
+        // error and its trailing detail; 91-92 are the staged reward messages.
+        STR_ERR_LEVEL_TOO_HIGH       = 89, // Keystones only go up to level
+        STR_ERR_LEVEL_DETAIL         = 90, // {} for now. Edrim Skysong can lower your keystone.
+        STR_KEYSTONE_AT_CAP          = 91, // Mythic+: your keystone stays at level {}, the highest level for now.
+        STR_KEYSTONE_STAGE_LOWERED   = 92, // Mythic+: you finished in time, but the current release stage lowers your keystone to level {}.
     };
 
     /// One row of `module_string`, in the given session locale. A missing row
@@ -358,7 +365,19 @@ namespace
 
     // ---------------------------------------------------------------- config
 
+    std::atomic<int32> g_stageOverride { -1 };
+
+    uint32 ReleaseStage()
+    {
+        int32 const forced = g_stageOverride;
+        return uint32(std::clamp<int32>(forced >= 0 ? forced : sConfigMgr->GetOption<int32>("MythicPlus.ReleaseStage", 0), 0, 4));
+    }
+
+    uint32 MaxKeystoneLevel() { return ReleaseStage() * 10; }
+
     bool Enabled() { return sConfigMgr->GetOption<bool>("MythicPlus.Enable", true); }
+    bool CanStartRuns() { return Enabled() && ReleaseStage() > 0; }
+    bool EdrimWaitingForRelease() { return Enabled() && ReleaseStage() == 0; }
     int32 RequiredDifficulty() { return sConfigMgr->GetOption<int32>("MythicPlus.RequiredDifficulty", 2); }
     uint32 MaxExpansion() { return sConfigMgr->GetOption<uint32>("MythicPlus.MaxExpansion", 0); }
 
@@ -512,6 +531,8 @@ namespace
     // A random keystone at this level. 0 when no dungeon has a key for it.
     uint32 RandomKeystone(uint32 level)
     {
+        if (Enabled())
+            level = std::min(level, MaxKeystoneLevel());
         std::vector<uint32> pool = Data::Instance().GetKeyPool(level, MaxExpansion());
         std::set<uint32> const excluded = ExcludedDungeons();
         std::erase_if(pool, [&excluded](uint32 lfgId) { return excluded.count(lfgId) != 0; });
@@ -870,6 +891,12 @@ namespace
         }
         if (RequiredDifficulty() >= 0 && int32(map->GetDifficulty()) != RequiredDifficulty())
             return STR_ERR_WRONG_DIFFICULTY;
+        //By leewheel 20261206 合上游分期开放：超过本期上限的钥石先拦住，提示可找 Edrim 降层
+        if (key->level > MaxKeystoneLevel())
+        {
+            detail = MLStrFmt(STR_ERR_LEVEL_DETAIL, player->GetSession()->GetSessionDbLocaleIndex(), MaxKeystoneLevel());
+            return STR_ERR_LEVEL_TOO_HIGH;
+        }
         if (Group* group = player->GetGroup())
         {
             if (!group->IsLeader(player->GetGUID()))
@@ -1251,7 +1278,8 @@ namespace
         run.state = timed ? STATE_TIMED : STATE_OVERTIME;
         // Out of time: no cache and no coins.
         uint32 caches = upgrade;
-        uint32 const newLevel = timed ? run.level + upgrade : std::max<uint32>(1, run.level - 1);
+        uint32 const newLevel = timed ? std::min(run.level + upgrade, MaxKeystoneLevel())
+            : std::max<uint32>(1, run.level - 1);
         float const timeLeft = limit && timed ? float(limit - run.elapsedMs) / limit : 0.0f;
         bool const firstTime = timed && run.level > GetBestLevel(run.owner);
         uint32 const bonusPercent = firstTime ? FirstTimeBonusPercent(timeLeft) : 0;
@@ -1299,9 +1327,16 @@ namespace
                 else
                 {
                     ReplaceKeystone(player, run.keystoneItem, nextKey);
-                    if (timed)
+                    if (timed && newLevel == run.level)
+                        //By leewheel 20261206 合上游分期开放：到顶不再升，提示当前是本期最高
                         ChatHandler(player->GetSession()).PSendSysMessage(
-                            "Mythic+：钥石已升级 +{}，当前为 {} 层。", upgrade, newLevel);
+                            MLStr(STR_KEYSTONE_AT_CAP, player->GetSession()->GetSessionDbLocaleIndex()), newLevel);
+                    else if (timed && newLevel < run.level)
+                        ChatHandler(player->GetSession()).PSendSysMessage(
+                            MLStr(STR_KEYSTONE_STAGE_LOWERED, player->GetSession()->GetSessionDbLocaleIndex()), newLevel);
+                    else if (timed)
+                        ChatHandler(player->GetSession()).PSendSysMessage(
+                            "Mythic+：钥石已升级 +{}，当前为 {} 层。", newLevel - run.level, newLevel);
                     else
                         ChatHandler(player->GetSession()).PSendSysMessage(
                             "Mythic+：超时，钥石降为 {} 层。", newLevel);
@@ -1477,7 +1512,7 @@ namespace
     bool HandleActivate(WorldSession* session, WorldPacket const& /*packet*/)
     {
         Player* player = session->GetPlayer();
-        if (!player || !Enabled())
+        if (!player || !CanStartRuns())
             return true;
         LOG_INFO("module", "Mythic+: {} pressed Start Keystone (CMSG 0x0527) on map {}", player->GetName(), player->GetMapId());
 
@@ -2024,7 +2059,7 @@ private:
     // The final boss of a Mythic dungeon gives a +1 key to those without one.
     static void FirstKey(Map* map, DungeonEncounter const* encounter)
     {
-        if (!encounter || !encounter->lastEncounterDungeon)
+        if (!encounter || !encounter->lastEncounterDungeon || ReleaseStage() == 0)
             return;
         if (!sConfigMgr->GetOption<bool>("MythicPlus.FirstKey.Enable", true))
         {
@@ -2150,8 +2185,13 @@ public:
     void OnSpellCast(Spell* spell, Unit* caster, SpellInfo const* spellInfo, bool /*skipCheck*/) override
     {
         Player* player = caster ? caster->ToPlayer() : nullptr;
-        if (!player || !spellInfo || spellInfo->Id != SPELL_ACTIVATE_KEYSTONE || !Enabled())
+        if (!player || !spellInfo || spellInfo->Id != SPELL_ACTIVATE_KEYSTONE)
             return;
+        if (!CanStartRuns())
+        {
+            ChatHandler(player->GetSession()).SendSysMessage("Mythic+: keystones cannot be used yet.");
+            return;
+        }
         uint32 item = spell && spell->m_CastItem ? spell->m_CastItem->GetEntry() : 0;
         if (!item)
             return;
@@ -2300,6 +2340,7 @@ namespace
     constexpr uint32 EDRIM_VENDOR_BASE = 9416000;     // + slot group, see rev_20261006_40_mythic_vendors_local.sql
     constexpr uint32 MARK_VENDOR = 9414500;           // Mark of Triumph items; + slot group: Heroic Dungeon items
     constexpr uint32 TEXT_EDRIM = 9416000;
+    constexpr uint32 TEXT_EDRIM_NOT_YET = 9416001;
     constexpr uint32 TEXT_MARKUS = 9414500;
     constexpr uint32 MARKUS_ICON_SIZE = 48;
     constexpr uint32 MARKUS_ICON_RISE = 3;
@@ -2504,6 +2545,12 @@ namespace
         return true;
     }
 
+    uint32 UpgradeCap(Player* player)
+    {
+        uint32 const best = GetBestLevel(player->GetGUID());
+        return Enabled() ? std::min(best, MaxKeystoneLevel()) : best;
+    }
+
     uint32 CarriedKeystone(Player* player)
     {
         std::vector<uint32> keys = CarriedKeystones(player);
@@ -2535,12 +2582,20 @@ public:
 
     bool OnGossipHello(Player* player, Creature* creature) override
     {
+        if (EdrimWaitingForRelease())
+        {
+            ClearGossipMenuFor(player);
+            SendGossipMenuFor(player, TEXT_EDRIM_NOT_YET, creature->GetGUID());
+            return true;
+        }
         ShowMain(player, creature);
         return true;
     }
 
     bool OnGossipSelect(Player* player, Creature* creature, uint32 sender, uint32 action) override
     {
+        if (EdrimWaitingForRelease())
+            return OnGossipHello(player, creature);
         ClearGossipMenuFor(player);
         std::lock_guard<std::recursive_mutex> guard(g_lock);
         switch (sender)
@@ -2598,7 +2653,8 @@ private:
         int32 const locale = player->GetSession()->GetSessionDbLocaleIndex();
         AddGossipItemFor(player, GOSSIP_ICON_VENDOR, Opt("inv__faction_championsofazeroth", MLStr(STR_GOSSIP_PURCHASE, locale)), MENU_PURCHASE, 0);
         AddGossipItemFor(player, GOSSIP_ICON_INTERACT_1, Opt("garrison_greenarmorupgrade", MLStr(STR_GOSSIP_UPGRADE, locale)), MENU_UPGRADE, 0);
-        uint32 const highest = std::min(HighestOwnedLevel(player), GetBestLevel(player->GetGUID()));
+        //By leewheel 20261206 升级上限改用上游 UpgradeCap（受本期开放阶段限制）
+        uint32 const highest = std::min(HighestOwnedLevel(player), UpgradeCap(player));
         uint32 count = 0, cost = 0;
         UpgradeAllPlan(player, highest, count, cost);
         if (count)
@@ -2629,7 +2685,8 @@ private:
         ClearGossipMenuFor(player);
         AddInfo(player);
         int32 const locale = player->GetSession()->GetSessionDbLocaleIndex();
-        uint32 const cap = GetBestLevel(player->GetGUID());
+        //By leewheel 20261206 升级上限改用上游 UpgradeCap（受本期开放阶段限制）
+        uint32 const cap = UpgradeCap(player);
         ForEachOwnedItem(player, true, [&](Item* item)
         {
             uint32 nextLevel = 0;
@@ -2678,7 +2735,7 @@ private:
     {
         uint32 nextLevel = 0;
         uint32 const next = NextLevelItem(item->GetEntry(), nextLevel);
-        if (!next || nextLevel > GetBestLevel(player->GetGUID()) || !PayCoins(player, UpgradeCost(nextLevel)))
+        if (!next || nextLevel > UpgradeCap(player) || !PayCoins(player, UpgradeCost(nextLevel)))
             return;
         ReplaceItem(player, item, next);
     }
@@ -2701,7 +2758,7 @@ private:
 
     static void UpgradeAll(Player* player)
     {
-        uint32 const target = std::min(HighestOwnedLevel(player), GetBestLevel(player->GetGUID()));
+        uint32 const target = std::min(HighestOwnedLevel(player), UpgradeCap(player));
         uint32 count = 0, cost = 0;
         UpgradeAllPlan(player, target, count, cost);
         if (!count || !PayCoins(player, cost))
@@ -2912,7 +2969,7 @@ public:
 
     bool OnPlayerCanSellItem(Player* player, Item* item, Creature* creature) override
     {
-        if (!creature || creature->GetEntry() != NPC_EDRIM)
+        if (!creature || creature->GetEntry() != NPC_EDRIM || EdrimWaitingForRelease())
             return true;
         std::lock_guard<std::recursive_mutex> guard(g_lock);
         auto itr = g_chainOf.find(item->GetEntry());
@@ -3263,6 +3320,7 @@ public:
             { "affixes",  HandleAffixes,  SEC_PLAYER,        Console::Yes },
             { "clearkeys", HandleClearKeys, SEC_PLAYER,       Console::No },
             { "week",     HandleWeek,     SEC_ADMINISTRATOR, Console::Yes },
+            { "stage",    HandleStage,    SEC_ADMINISTRATOR, Console::Yes },
             { "keyrandom", HandleKeyRandom, SEC_GAMEMASTER,   Console::No },
             { "setchampionpos", HandleSetChampionPos, SEC_GAMEMASTER, Console::No },
             { "champions", HandleChampions, SEC_GAMEMASTER,   Console::No },
@@ -3328,6 +3386,14 @@ public:
 
     // .mythic week [n]: use the affixes of week n (0-52) for new runs; without
     // n back to the calendar. The client still shows the calendar week.
+    static bool HandleStage(ChatHandler* handler, Optional<int32> stage)
+    {
+        g_stageOverride = stage ? std::clamp<int32>(*stage, -1, 4) : -1;
+        handler->PSendSysMessage("Mythic+ release stage: {}{}, keystones and upgrades up to level {}", ReleaseStage(),
+            g_stageOverride < 0 ? " (config)" : " (forced)", MaxKeystoneLevel());
+        return true;
+    }
+
     static bool HandleWeek(ChatHandler* handler, Optional<int32> week)
     {
         std::lock_guard<std::recursive_mutex> guard(g_lock);
