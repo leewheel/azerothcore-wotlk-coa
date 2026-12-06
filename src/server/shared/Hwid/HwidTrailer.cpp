@@ -279,22 +279,24 @@ namespace Acore::Hwid
     {
         switch (kind)
         {
+            //By leewheel 20261207 上游新增的硬件类型名会直接显示在 .account 给 GM 看，改成中文
             case KindSystemUuid:
-                return "System UUID";
+                return "系统 UUID";
             case KindBaseboard:
-                return "Board";
+                return "主板";
             case KindSystemDisk:
-                return "Disk";
+                return "磁盘";
             case KindTpm:
                 return "TPM";
             case KindPrimaryMac:
                 return "MAC";
             case KindHostDisk:
-                return "Host disk";
+                return "宿主机磁盘";
             case KindHostMac:
-                return "Host MAC";
+                return "宿主机 MAC";
             default:
-                return "Unknown";
+                return "未知";
+            //End By leewheel
         }
     }
 

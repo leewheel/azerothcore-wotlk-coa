@@ -2115,15 +2115,17 @@ public:
         LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_ACCOUNT_HWID_SESSION);
         stmt->SetData(0, accountId);
         PreparedQueryResult result = LoginDatabase.Query(stmt);
+        //By leewheel 20261207 上游新增的硬件码描述会显示在 .account 给 GM 看，改成中文
         if (!result)
-            return "none";
+            return "无";
 
         std::optional<std::vector<Acore::Hwid::Component>> const components =
             Acore::Hwid::DecodeSessionHashes(result->Fetch()[0].Get<Binary>());
         if (!components)
-            return "unreadable";
+            return "无法读取";
 
-        return components->empty() ? "none" : Acore::Hwid::DescribeComponents(*components);
+        return components->empty() ? "无" : Acore::Hwid::DescribeComponents(*components);
+        //End By leewheel
     }
 
     static bool HandlePInfoCommand(ChatHandler* handler, Optional<PlayerIdentifier> target)
@@ -2419,7 +2421,7 @@ public:
 
         // Hardware IDs of the account's latest login, shown to the same commanders as the IP
         if (sConfigMgr->GetOption<bool>("HWID.Enabled", true))
-            handler->PSendSysMessage("| Hardware IDs: {}", hardwareIds);
+            handler->PSendSysMessage("| 硬件码：{}", hardwareIds);
 
         // Output X. LANG_PINFO_CHR_LEVEL
         if (level != sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL))

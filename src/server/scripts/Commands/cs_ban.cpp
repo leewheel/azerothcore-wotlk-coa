@@ -210,8 +210,10 @@ public:
             Acore::Hwid::ChooseBanTargetAccount(namedAccountId, characterAccountId);
         if (!accountId)
         {
-            handler->SendErrorMessage("'{}' is an account and also a character of another account; nothing was done. "
-                "Quote the name for the character's account; for the account, quote one of its characters.", target);
+            //By leewheel 20261207 上游新增硬件码封禁，给 GM 的提示统一改中文
+            handler->SendErrorMessage("「{}」既是账号名，又是另一个账号的角色名，未做任何改动。"
+                "要封角色所属账号请给角色名加引号；要封账号请给它旗下某个角色名加引号。", target);
+            //End By leewheel
             return 0;
         }
 
@@ -371,14 +373,14 @@ public:
         bool const permanent = durationSecs == 0 && atoi(duration.c_str()) < 0;
         if (durationSecs == 0 && !permanent)
         {
-            handler->SendErrorMessage("Invalid ban duration '{}'; nothing was banned.", duration);
+            handler->SendErrorMessage("封禁时长「{}」无效，没有封禁任何对象。", duration);
             return false;
         }
 
         std::vector<Acore::Hwid::Component> const latest = LoadLatestHardwareIds(accountId);
         if (latest.empty())
         {
-            handler->SendErrorMessage("No hardware IDs recorded for {}.", accountName);
+            handler->SendErrorMessage("账号 {} 没有记录任何硬件码。", accountName);
             return false;
         }
 
@@ -389,8 +391,7 @@ public:
             std::optional<Acore::Hwid::HashAccountCounts> const counts = LoadHashAccountCounts(latest);
             if (!counts)
             {
-                handler->SendErrorMessage("Could not read the account counts of the hardware IDs of {}; "
-                    "nothing was banned.", accountName);
+                handler->SendErrorMessage("读不出账号 {} 的硬件码关联账号数，没有封禁任何对象。", accountName);
                 return false;
             }
 
@@ -400,7 +401,7 @@ public:
         std::size_t const skipped = latest.size() - bannable.size();
         if (bannable.empty())
         {
-            handler->SendErrorMessage("All {} hardware IDs of {} are on more than {} accounts; nothing was banned.",
+            handler->SendErrorMessage("账号 {} 的 {} 个硬件码都关联了超过 {} 个账号，没有封禁任何对象。",
                 skipped, accountName, commonHashLimit);
             return false;
         }
@@ -430,19 +431,20 @@ public:
         PreparedQueryResult confirmResult = LoginDatabase.Query(confirmStmt);
         if (!confirmResult || (*confirmResult)[0].Get<uint64>() < bannable.size())
         {
-            handler->SendErrorMessage("The hardware ID ban of {} could not be stored; nothing was applied.",
-                accountName);
+            handler->SendErrorMessage("账号 {} 的硬件码封禁没能写入数据库，未做任何改动。", accountName);
             return false;
         }
 
         uint32 const kicked = KickHardwareBannedSessions(accountId, bannable, handler->GetSession());
-        std::string const term = !permanent ? "for " + secsToTimeString(durationSecs, true) : "permanently";
-        handler->PSendSysMessage("{} hardware IDs of account {} banned {}, reason: {}. {} common hardware IDs skipped, "
-            "{} sessions kicked.", bannable.size(), accountName, term, reason, skipped, kicked);
+        std::string const term = !permanent ? secsToTimeString(durationSecs, true) : "永久";
+        //By leewheel 20261207 上游新增硬件码封禁，成功回显改中文（时长词序也跟着中文调整）
+        handler->PSendSysMessage("账号 {} 的 {} 个硬件码已封禁{}，原因：{}。跳过通用硬件码 {} 个，踢下线 {} 个会话。",
+            accountName, bannable.size(), permanent ? term : (" " + term), reason, skipped, kicked);
 
         if (sWorld->getBoolConfig(CONFIG_SHOW_BAN_IN_WORLD))
-            ChatHandler(nullptr).SendWorldText("Server: {} has banned the hardware IDs of account {} {}, reason: {}",
-                author, accountName, term, reason);
+            ChatHandler(nullptr).SendWorldText("服务器：{} 已封禁账号 {} 的硬件码{}，原因：{}",
+                author, accountName, permanent ? term : (" " + term), reason);
+        //End By leewheel
 
         return true;
     }
@@ -1014,14 +1016,14 @@ public:
         PreparedQueryResult countResult = LoginDatabase.Query(countStmt);
         if (!countResult)
         {
-            handler->SendErrorMessage("Could not read the hardware ID bans of {}.", accountName);
+            handler->SendErrorMessage("读不出账号 {} 的硬件码封禁记录。", accountName);
             return false;
         }
 
         uint64 const activeBans = (*countResult)[0].Get<uint64>();
         if (!activeBans)
         {
-            handler->PSendSysMessage("No active hardware ID bans were issued against {}.", accountName);
+            handler->PSendSysMessage("账号 {} 没有生效中的硬件码封禁。", accountName);
             return true;
         }
 
@@ -1035,11 +1037,11 @@ public:
         PreparedQueryResult verifyResult = LoginDatabase.Query(verifyStmt);
         if (!verifyResult || (*verifyResult)[0].Get<uint64>() > 0)
         {
-            handler->SendErrorMessage("The hardware ID bans of {} could not be lifted.", accountName);
+            handler->SendErrorMessage("账号 {} 的硬件码封禁没能解除。", accountName);
             return false;
         }
 
-        handler->PSendSysMessage("Unbanned {} hardware IDs banned against {}.", activeBans, accountName);
+        handler->PSendSysMessage("已解除账号 {} 名下 {} 个硬件码封禁。", activeBans, accountName);
         return true;
     }
 

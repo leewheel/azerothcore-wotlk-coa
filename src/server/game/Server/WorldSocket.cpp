@@ -824,8 +824,10 @@ void WorldSocket::HandleHwidSession(std::shared_ptr<ClientAuthSession> authSessi
     if (!decoded || decoded->empty())
     {
         if (!decoded)
-            LOG_ERROR("network", "WorldSocket::HandleAuthSession: Hardware ID session of account {} is unreadable (bad length or more than {} records); login allowed without the hardware ban check.",
+            //By leewheel 20261207 上游新增硬件码封禁，日志改中文
+            LOG_ERROR("network", "WorldSocket::HandleAuthSession：账号 {} 的硬件码会话记录读不出来（长度不对或超过 {} 条）；本次未做硬件码封禁校验就允许登录。",
                 account.Id, Acore::Hwid::MaxComponents);
+            //End By leewheel
 
         CompleteAuthSession(std::move(authSession), std::move(account), std::move(address), wardenActive, {});
         return;
@@ -845,7 +847,7 @@ void WorldSocket::HandleHwidSession(std::shared_ptr<ClientAuthSession> authSessi
         uint32 const commonHashLimit = sConfigMgr->GetOption<uint32>("HWID.CommonHashLimit", 0);
         if (!matchResult)
         {
-            LOG_ERROR("network", "WorldSocket::HandleAuthSession: Hardware ID ban lookup for account {} failed; login allowed without the hardware ban check.", account.Id);
+            LOG_ERROR("network", "WorldSocket::HandleAuthSession：查询账号 {} 的硬件码封禁失败；本次未做硬件码封禁校验就允许登录。", account.Id);
             CompleteAuthSession(std::move(authSession), std::move(account), std::move(address), wardenActive,
                 std::move(trailer.components));
             return;
@@ -864,7 +866,7 @@ void WorldSocket::HandleHwidSession(std::shared_ptr<ClientAuthSession> authSessi
         if (Acore::Hwid::IsBanned(trailer, isBannedHash, threshold))
         {
             SendAuthResponseError(AUTH_BANNED);
-            LOG_INFO("network", "WorldSocket::HandleAuthSession: Sent Auth Response (hardware ID banned): account {} ({}), {} hardware IDs match.",
+            LOG_INFO("network", "WorldSocket::HandleAuthSession：已发送认证响应（硬件码封禁）：账号 {}（{}），命中 {} 个硬件码。",
                 account.Id, address, std::count_if(trailer.components.begin(), trailer.components.end(), isBannedHash));
             sScriptMgr->OnFailedAccountLogin(account.Id);
             DelayedCloseSocket();

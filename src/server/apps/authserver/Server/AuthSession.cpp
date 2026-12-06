@@ -707,7 +707,7 @@ bool AuthSession::HandleLogonProof()
                 return;
             }
 
-            LOG_ERROR("server.authserver", "'{}:{}' [AuthChallenge] Could not record the login of account {}",
+            LOG_ERROR("server.authserver", "'{}:{}' [AuthChallenge] 没能记录账号 {} 的登录",
                 GetRemoteIpAddress().to_string(), GetRemotePort(), _accountInfo.Login);
             ByteBuffer packet;
             packet << uint8(AUTH_LOGON_PROOF);
@@ -819,14 +819,14 @@ void AuthSession::SendLogonProofSuccess(Acore::Crypto::SHA1::Digest const& M2)
 
     if (_isAscensionLocalClient)
     {
-        LOG_INFO("server.authserver", "Sending stock logon proof response: bytes={} M2={}",
+        LOG_INFO("server.authserver", "发送标准登录验证响应：字节数 {} M2 {}",
             packet.size(), GetSha1Fingerprint(M2));
     }
 
     SendPacket(packet);
 
     if (_isAscensionLocalClient)
-        LOG_INFO("server.authserver", "Queued stock logon proof response");
+        LOG_INFO("server.authserver", "已排入标准登录验证响应");
 
     _status = STATUS_AUTHED;
 }
@@ -947,7 +947,7 @@ bool AuthSession::HandleReconnectProof()
                 return;
             }
 
-            LOG_ERROR("server.authserver", "'{}:{}' [ReconnectProof] Could not record the login of account {}",
+            LOG_ERROR("server.authserver", "'{}:{}' [ReconnectProof] 没能记录账号 {} 的登录",
                 GetRemoteIpAddress().to_string(), GetRemotePort(), _accountInfo.Login);
             ByteBuffer packet;
             packet << uint8(AUTH_RECONNECT_PROOF);
@@ -1169,7 +1169,8 @@ bool AuthSession::ReadHwidTrailer(uint8 const* tail, int32 tailLength)
     if (_hwidTailDecision != Acore::Hwid::TailDecision::Malformed)
         return true;
 
-    LOG_DEBUG("server.authserver", "'{}:{}' sent a malformed hardware ID trailer of {} bytes",
+    //By leewheel 20261207 上游新增硬件码校验，日志改中文
+    LOG_DEBUG("server.authserver", "'{}:{}' 上报了格式错误的硬件码尾段，长度 {} 字节",
         GetRemoteIpAddress().to_string(), GetRemotePort(), tailLength);
     return false;
 }
@@ -1179,8 +1180,10 @@ bool AuthSession::RefuseUnacceptedTrailer(uint8 challengeCmd, std::string const&
     if (_hwidTailDecision != Acore::Hwid::TailDecision::RefuseVersion)
         return false;
 
-    LOG_INFO("server.authserver", "'{}:{}' {} Account {} refused: the client sent no usable hardware ID trailer",
+    //By leewheel 20261207 上游新增硬件码封禁，日志按本服规矩改中文
+    LOG_INFO("server.authserver", "'{}:{}' {} 账号 {} 登录被拒：客户端没有上报可用的硬件码",
         GetRemoteIpAddress().to_string(), GetRemotePort(), ChallengeLogTag(challengeCmd), login);
+    //End By leewheel
     SendChallengeFailure(challengeCmd, WOW_FAIL_VERSION_INVALID);
     return true;
 }
@@ -1209,7 +1212,7 @@ void AuthSession::HwidMatchCallback(uint8 challengeCmd, PreparedQueryResult resu
 {
     if (!result)
     {
-        LOG_ERROR("server.authserver", "'{}:{}' {} Account {}: the hardware ID ban lookup failed; login allowed without the hardware ban check",
+        LOG_ERROR("server.authserver", "'{}:{}' {} 账号 {}：查询硬件码封禁失败，本次未做硬件码封禁校验就允许登录",
             GetRemoteIpAddress().to_string(), GetRemotePort(), ChallengeLogTag(challengeCmd), _accountInfo.Login);
         proceed();
         return;
@@ -1247,7 +1250,7 @@ void AuthSession::HwidMatchCallback(uint8 challengeCmd, PreparedQueryResult resu
             sourceBan = ban;
     }
 
-    LOG_INFO("server.authserver.banned", "'{}:{}' {} Account {} refused: {} hardware IDs match the hardware ID ban of account {}",
+    LOG_INFO("server.authserver.banned", "'{}:{}' {} 账号 {} 登录被拒：{} 个硬件码命中账号 {} 的硬件码封禁",
         GetRemoteIpAddress().to_string(), GetRemotePort(), ChallengeLogTag(challengeCmd), _accountInfo.Login, matches, sourceBan->AccountId);
 
     AuthResult const refusal = sourceBan->Term.IsPermanent() ? WOW_FAIL_BANNED : WOW_FAIL_SUSPENDED;
@@ -1273,7 +1276,7 @@ void AuthSession::HwidMatchCallback(uint8 challengeCmd, PreparedQueryResult resu
     {
         if (!growthResult)
         {
-            LOG_ERROR("server.authserver", "'{}:{}' {} Account {}: the hardware ID ban growth lookup failed; the ban of account {} was not extended",
+            LOG_ERROR("server.authserver", "'{}:{}' {} 账号 {}：查询封禁扩展状态失败，账号 {} 的封禁未做延长",
                 GetRemoteIpAddress().to_string(), GetRemotePort(), ChallengeLogTag(challengeCmd), _accountInfo.Login, source.AccountId);
             SendChallengeFailure(challengeCmd, refusal);
             return;
@@ -1281,7 +1284,7 @@ void AuthSession::HwidMatchCallback(uint8 challengeCmd, PreparedQueryResult resu
 
         HwidBanGrowthState const growth = LoadHwidBanGrowthState(growthResult);
         if (!ExtendHwidBan(unbanned, source, growth, commonHashLimit) && !Acore::Hwid::BanGrowthAllowance(growth.ActiveBanRows))
-            LOG_INFO("server.authserver.banned", "'{}:{}' {} Account {}: the hardware ID ban of account {} already holds {} active rows; not extended",
+            LOG_INFO("server.authserver.banned", "'{}:{}' {} 账号 {}：账号 {} 的硬件码封禁已有 {} 条生效记录，未再延长",
                 GetRemoteIpAddress().to_string(), GetRemotePort(), ChallengeLogTag(challengeCmd), _accountInfo.Login, source.AccountId,
                 growth.ActiveBanRows);
 
@@ -1318,7 +1321,7 @@ void AuthSession::AppendHwidRecords(LoginDatabaseTransaction& trans)
 
         sessionHashes = Acore::Hwid::EncodeSessionHashes(*_hwid);
         if (_hwid->components.empty())
-            LOG_INFO("server.authserver", "'{}' Account {} logged in without usable hardware IDs (platform {})",
+            LOG_INFO("server.authserver", "'{}' 账号 {} 登录时没有上报可用的硬件码（平台 {}）",
                 GetRemoteIpAddress().to_string(), _accountInfo.Login, _hwid->platform);
     }
 

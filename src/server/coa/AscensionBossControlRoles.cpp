@@ -65,15 +65,19 @@ public:
                 }
                 if (!DungeonMode::IsValid(rules.modes))
                 {
-                    LOG_ERROR("sql.sql", "coa_dungeon_boss_control entry {} has invalid modes {}, using all modes", entry,
+                    //By leewheel 20261207 上游新增难度掩码校验，日志改中文
+                    LOG_ERROR("sql.sql", "coa_dungeon_boss_control 记录 {} 的难度掩码 {} 无效，改为全部难度", entry,
                         rules.modes);
+                    //End By leewheel
                     rules.modes = DungeonMode::All;
                 }
                 BossControl::SetRules(entry, rules);
                 ++count;
             } while (result->NextRow());
         }
-        LOG_INFO("server.loading", ">> Loaded {} CoA dungeon boss control rules", count);
+        //By leewheel 20261207 上游新增加载日志，按本服规矩改中文
+        LOG_INFO("server.loading", ">> 已加载 {} 条 COA 副本首领控制规则", count);
+        //End By leewheel
     }
 };
 

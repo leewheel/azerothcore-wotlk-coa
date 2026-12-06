@@ -152,7 +152,9 @@ namespace
             std::unique_lock lock(LeashLock);
             Leashes = std::move(leashes);
         }
-        LOG_INFO("server.loading", ">> Loaded {} CoA boss leashes", count);
+        //By leewheel 20261207 上游新增加载日志，按本服规矩改中文
+        LOG_INFO("server.loading", ">> 已加载 {} 条 COA 首领拴绳区", count);
+        //End By leewheel
     }
 
     float RayLength(Map const* map, uint32 phaseMask, Position const& from, float angle, float reach)
@@ -399,7 +401,7 @@ public:
             return "无难度";
 
         static constexpr std::array<std::pair<uint8, char const*>, 4> Names = { {
-            { DungeonMode::Normal, "普通" }, { DungeonMode::Heroic, "英雄" }, { DungeonMode::Mythic, "神话" },
+            { DungeonMode::Normal, "普通" }, { DungeonMode::Heroic, "英雄" }, { DungeonMode::Mythic, "大秘境" },
             { DungeonMode::Manastorm, "无尽风暴" } } };
         //End By leewheel
         std::string names;

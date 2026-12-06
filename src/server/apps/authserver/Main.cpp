@@ -169,9 +169,11 @@ int main(int argc, char** argv)
     if (sConfigMgr->GetOption<bool>("HWID.Enabled", true)
         && !Acore::Hwid::IsUsableSecret(sConfigMgr->GetOption<std::string>("HWID.Secret", "")))
     {
-        LOG_FATAL("server.authserver", "HWID.Enabled is set but HWID.Secret is missing or shorter than {} characters. "
-            "Set HWID.Secret in authserver.conf (for example the output of 'openssl rand -hex 32') or set HWID.Enabled = 0.",
+        //By leewheel 20261207 上游新增硬件码密钥校验，日志改中文
+        LOG_FATAL("server.authserver", "已开启 HWID.Enabled，但 HWID.Secret 缺失或短于 {} 个字符。"
+            "请在 authserver.conf 里设置 HWID.Secret（例如用 'openssl rand -hex 32' 生成），或把 HWID.Enabled 设为 0。",
             Acore::Hwid::MinSecretLength);
+        //End By leewheel
         return 1;
     }
 

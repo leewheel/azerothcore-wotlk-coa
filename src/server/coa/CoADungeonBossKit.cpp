@@ -153,15 +153,19 @@ public:
                 kit.modes = f[12].Get<uint8>();
                 if (!DungeonMode::IsValid(kit.modes))
                 {
-                    LOG_ERROR("sql.sql", "coa_dungeon_boss_kit entry {} spell {} has invalid modes {}, using all modes",
+                    //By leewheel 20261207 上游新增难度掩码校验，日志改中文
+                    LOG_ERROR("sql.sql", "coa_dungeon_boss_kit 记录 {} 的法术 {} 难度掩码 {} 无效，改为全部难度",
                         f[0].Get<uint32>(), kit.spell, kit.modes);
+                    //End By leewheel
                     kit.modes = DungeonMode::All;
                 }
                 Kits[f[0].Get<uint32>()].push_back(kit);
                 ++count;
             } while (result->NextRow());
         }
-        LOG_INFO("server.loading", ">> Loaded {} CoA dungeon boss kit rows for {} scripted bosses", count, Kits.size());
+        //By leewheel 20261207 上游新增加载日志，按本服规矩改中文
+        LOG_INFO("server.loading", ">> 已加载 {} 条 COA 副本首领技能配置，涉及 {} 个脚本首领", count, Kits.size());
+        //End By leewheel
     }
 };
 

@@ -1,11 +1,13 @@
--- Dungeon modes for coa_dungeon_boss_kit: a row casts only on the modes in its `modes` mask (1 Normal, 2 Heroic,
--- 4 Mythic, 8 Manastorm). Existing rows keep every mode.
+-- By leewheel 20261207 副本难度：给 coa_dungeon_boss_kit 加难度掩码列（上游，从 pending 归档）
+-- 一条配置只在掩码对应的难度生效：1 普通、2 英雄、4 大秘境、8 无尽风暴；15 表示全部。
+-- 已有行默认 15，行为不变。列已存在时跳过 ALTER，重复执行安全。
 SELECT IF(NOT EXISTS (SELECT 1 FROM `information_schema`.`COLUMNS`
         WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = 'coa_dungeon_boss_kit'
             AND `COLUMN_NAME` = 'modes'),
     "ALTER TABLE `coa_dungeon_boss_kit` ADD COLUMN `modes` TINYINT UNSIGNED NOT NULL DEFAULT 15 "
-        "COMMENT 'Dungeon modes: 1 Normal, 2 Heroic, 4 Mythic, 8 Manastorm; 15 all'",
+        "COMMENT '生效难度：1 普通、2 英雄、4 大秘境、8 无尽风暴；15 全部'",
     'DO 0') INTO @coa_dungeon_boss_kit_modes;
 PREPARE `coa_dungeon_boss_kit_modes` FROM @coa_dungeon_boss_kit_modes;
 EXECUTE `coa_dungeon_boss_kit_modes`;
 DEALLOCATE PREPARE `coa_dungeon_boss_kit_modes`;
+-- End By leewheel

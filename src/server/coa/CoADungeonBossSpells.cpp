@@ -517,8 +517,10 @@ public:
 
         DungeonSpellReach::Limit limit;
         if (range && !info->RangeEntry)
-            LOG_ERROR("sql.sql", "coa_dungeon_spell_reach spell {} has no range of its own to keep outside modes {}, "
-                "skipping its range", info->Id, reach.modes);
+            //By leewheel 20261207 上游新增难度掩码校验，日志改中文
+            LOG_ERROR("sql.sql", "coa_dungeon_spell_reach 法术 {} 本身没有射程，无法在难度掩码 {} 之外保留射程，跳过",
+                info->Id, reach.modes);
+            //End By leewheel
         else if (range && range != info->RangeEntry)
         {
             limit.originalRange = info->RangeEntry;
@@ -552,14 +554,16 @@ private:
                 uint8 modes = fields[3].Get<uint8>();
                 if (!DungeonMode::IsValid(modes))
                 {
-                    LOG_ERROR("sql.sql", "coa_dungeon_spell_reach spell {} has invalid modes {}, using all modes",
+                    LOG_ERROR("sql.sql", "coa_dungeon_spell_reach 法术 {} 的难度掩码 {} 无效，改为全部难度",
                         spellId, modes);
                     modes = DungeonMode::All;
                 }
                 _reach[spellId] = { fields[1].Get<uint32>(), fields[2].Get<uint8>() != 0, modes };
             } while (result->NextRow());
         }
-        LOG_INFO("server.loading", ">> Loaded {} CoA dungeon spell reach corrections", _reach.size());
+        //By leewheel 20261207 上游新增加载日志，按本服规矩改中文
+        LOG_INFO("server.loading", ">> 已加载 {} 条 COA 副本法术射程修正", _reach.size());
+        //End By leewheel
         if (QueryResult result = WorldDatabase.Query("SELECT spell_id, radius_index FROM coa_dungeon_spell_radius"))
         {
             do
@@ -568,7 +572,7 @@ private:
                 _radius[fields[0].Get<uint32>()] = fields[1].Get<uint32>();
             } while (result->NextRow());
         }
-        LOG_INFO("server.loading", ">> Loaded {} CoA dungeon spell radius corrections", _radius.size());
+        LOG_INFO("server.loading", ">> 已加载 {} 条 COA 副本法术范围修正", _radius.size());
     }
 
     bool _loaded = false;
