@@ -178,18 +178,115 @@ void SyncOaths(Player* player)
 }
 void GrantOath(Player* player, uint32 oath)
 {
-    //By leewheel 20261206 采用上游最终版：解除十层上限并把 Oath 持续时间对齐到固定时间窗。
-    // 整段函数体取上游，清掉上一版固定时间窗实现留下的 hadChain/remaining 残留，避免未定义变量。
-    Aura* chain = player->GetAura(704576);
-    int32 duration = chain ? chain->GetDuration() : 15000;
+    //By leewheel 20261206 合上游 #14973：连击链保持固定时间窗，取放誓前的剩余时长对齐，
+    // 不再把整段改为固定 15 秒，避免重置玩家已累积的连击链进度。
+    Aura* existing = player->GetAura(704576);
+    bool const hadChain = existing != nullptr;
+    int32 const remaining = existing ? existing->GetDuration() : 0;
     Cast(player, player, oath);
-    if (Aura* aura = player->GetAura(oath))
-        aura->SetDuration(duration);
     Cast(player, player, 704576);
-    if (Aura* aura = player->GetAura(704576))
-        aura->SetDuration(aura->GetMaxDuration());
+    if (hadChain)
+        if (Aura* chain = player->GetAura(704576))
+            chain->SetDuration(remaining);
     SyncOaths(player);
     //End By leewheel
+}
+bool IsBreakerDamageAura(uint32 spellId)
+{
+    switch (spellId)
+    {
+        case 804904:
+        case 804922:
+        case 804924:
+        case 805332:
+        case 807764:
+            return true;
+        default:
+            return false;
+    }
+}
+void ClearBreakerDamageMods(Player* player)
+{
+    TemplarState* state = FindState(player);
+    if (!state)
+        return;
+    for (SpellModifier** slot : {&state->breakerDamageMod, &state->upheavalDamageMod})
+        if (*slot)
+        {
+            if (player->GetSession())
+                player->AddSpellMod(*slot, false);
+            delete *slot;
+            *slot = nullptr;
+        }
+}
+void SyncBreakerDamageMods(Player* player, AuraEffect const* overrideEff, int32 overrideAmount)
+{
+    if (!player)
+        return;
+    if (!player->GetSession() || player->GetSession()->PlayerLogout())
+    {
+        ClearBreakerDamageMods(player);
+        return;
+    }
+    if (TemplarState* state = FindState(player); state && state->oath)
+        return;
+    auto effectAmount = [&](Aura* aura, uint8 index) -> int32 {
+        AuraEffect const* eff = aura ? aura->GetEffect(index) : nullptr;
+        if (!eff)
+            return 0;
+        return eff == overrideEff ? overrideAmount : eff->GetAmount();
+    };
+    Aura* breakerOwner = nullptr;
+    int32 oathSum = 0;
+    for (uint32 sid : {804904u, 804922u, 804924u, 805332u})
+        if (Aura* aura = player->GetAura(sid))
+        {
+            if (!breakerOwner)
+                breakerOwner = aura;
+            if (sid == 804904u)
+                oathSum += effectAmount(aura, EFFECT_0);
+            oathSum += effectAmount(aura, EFFECT_2);
+        }
+    Aura* upheavalAura = player->GetAura(807764);
+    int32 upheavalSum = effectAmount(upheavalAura, EFFECT_0);
+    Aura* upheavalOwner = upheavalAura ? upheavalAura : breakerOwner;
+    int32 totalUpheaval = oathSum + upheavalSum;
+    if (!breakerOwner && !upheavalOwner)
+    {
+        ClearBreakerDamageMods(player);
+        return;
+    }
+    TemplarState& state = State(player);
+    auto applySlot = [&](SpellModifier*& slot, Aura* owner, flag96 mask, int32 value) {
+        if (!owner || !value)
+        {
+            if (slot)
+            {
+                player->AddSpellMod(slot, false);
+                delete slot;
+                slot = nullptr;
+            }
+            return;
+        }
+        if (slot && slot->ownerAura == owner && slot->value == value)
+            return;
+        if (slot)
+        {
+            player->AddSpellMod(slot, false);
+            delete slot;
+            slot = nullptr;
+        }
+        SpellModifier* mod = new SpellModifier(owner);
+        mod->op = SPELLMOD_DAMAGE;
+        mod->type = SPELLMOD_PCT;
+        mod->mask = mask;
+        mod->value = value;
+        mod->spellId = 704576;
+        slot = mod;
+        player->AddSpellMod(mod, true);
+    };
+    applySlot(state.breakerDamageMod, breakerOwner, flag96(0, 0, TEMPLAR_NON_UPHEAVAL_BREAKER_MASK_WORD2), oathSum);
+    applySlot(state.upheavalDamageMod, upheavalOwner, flag96(0, 128, 0), totalUpheaval);
 }
 bool IsBreakerDamageAura(uint32 spellId)
 {
