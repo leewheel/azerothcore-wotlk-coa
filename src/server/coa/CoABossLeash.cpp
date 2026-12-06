@@ -9,6 +9,7 @@
 #include "Creature.h"
 #include "CreatureAI.h"
 #include "DatabaseEnv.h"
+#include "DungeonMode.h"
 #include "GameTime.h"
 #include "Log.h"
 #include "Map.h"
@@ -49,7 +50,8 @@ namespace
     struct Leash
     {
         float radius = 0.0f;
-        bool target = false;
+        uint8 modes = DungeonMode::Heroic | DungeonMode::Mythic;
+        uint8 targetModes = 0;
         std::vector<Position> points;
     };
 
@@ -124,7 +126,16 @@ namespace
                 Field* fields = result->Fetch();
                 Leash& leash = leashes[fields[0].Get<uint32>()];
                 leash.radius = fields[1].Get<float>();
-                leash.target = fields[2].Get<uint8>() != 0;
+                leash.modes = fields[2].Get<uint8>();
+                leash.targetModes = fields[3].Get<uint8>();
+                if ((leash.modes & ~DungeonMode::All) || (leash.targetModes & ~DungeonMode::All))
+                {
+                    LOG_ERROR("sql.sql",
+                        "coa_boss_leash entry {} has modes {} and target_modes {} outside {}, ignoring the extra bits",
+                        fields[0].Get<uint32>(), leash.modes, leash.targetModes, uint32(DungeonMode::All));
+                    leash.modes &= uint8(DungeonMode::All);
+                    leash.targetModes &= uint8(DungeonMode::All);
+                }
             } while (result->NextRow());
         }
         if (PreparedQueryResult result = WorldDatabase.Query(WorldDatabase.GetPreparedStatement(WORLD_SEL_COA_BOSS_LEASH_POINTS)))
@@ -277,11 +288,14 @@ namespace
 
         Leash const& leash = itr->second;
         Position const& home = creature->GetHomePosition();
-        if (map->GetSpawnMode() != DUNGEON_DIFFICULTY_NORMAL && !Inside(leash, home, creature->GetPositionX(), creature->GetPositionY()))
+        uint8 const mode = DungeonMode::Of(map);
+        if (DungeonMode::Allows(leash.modes, mode)
+            && !Inside(leash, home, creature->GetPositionX(), creature->GetPositionY()))
             return true;
 
         Unit const* victim = creature->GetVictim();
-        return leash.target && victim && !Inside(leash, home, victim->GetPositionX(), victim->GetPositionY());
+        return DungeonMode::Allows(leash.targetModes, mode) && victim
+            && !Inside(leash, home, victim->GetPositionX(), victim->GetPositionY());
     }
 }
 
@@ -374,6 +388,25 @@ public:
         std::unique_lock lock(LeashLock);
         LastEntry[player->GetGUID()] = resolved;
         return resolved;
+    }
+
+    static std::string ModeNames(uint8 modes)
+    {
+        //By leewheel 20261207 上游新增的难度名回显是英文，这里改成中文（玩家在 .leash show 里直接看到）
+        if (DungeonMode::CoversAll(modes))
+            return "所有难度";
+        if (!modes)
+            return "无难度";
+
+        static constexpr std::array<std::pair<uint8, char const*>, 4> Names = { {
+            { DungeonMode::Normal, "普通" }, { DungeonMode::Heroic, "英雄" }, { DungeonMode::Mythic, "神话" },
+            { DungeonMode::Manastorm, "无尽风暴" } } };
+        //End By leewheel
+        std::string names;
+        for (auto const& [mode, name] : Names)
+            if (modes & mode)
+                names += names.empty() ? std::string(name) : std::string(", ") + name;
+        return names;
     }
 
     static std::string BossName(uint32 entry)
@@ -528,9 +561,13 @@ public:
         }
 
         Player* player = handler->GetPlayer();
-        // By leewheel 20261118 合并上游：新增 target（目标离开区域也重置）回显，中文
-        handler->PSendSysMessage("{}（{}）：半径 {} 码，{} 个点。{}", BossName(*entry), *entry, leash->radius, leash->points.size(),
-            leash->target ? " 目标离开区域时也会重置，所有难度均生效。" : "");
+        //By leewheel 20261207 合并上游：上游把 target 改成了按难度生效的 targetModes，
+        //  保留这个新逻辑，回照按本服规矩翻成中文（难度名由 ModeNames 出中文）
+        std::string const targetNote = leash->targetModes
+            ? "；目标离开该区域时按 " + ModeNames(leash->targetModes) + " 重置" : std::string();
+        handler->PSendSysMessage("{}（{}）：半径 {} 码，{} 个点。离开该区域时按 {} 重置{}。",
+            BossName(*entry), *entry, leash->radius, leash->points.size(), ModeNames(leash->modes), targetNote);
+        //End By leewheel
         for (std::size_t i = 0; i < leash->points.size(); ++i)
         {
             Position const& point = leash->points[i];
