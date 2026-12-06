@@ -173,8 +173,12 @@ SawmillPin const SawmillPins[] =
     { 12, "Sawmill-Elwynn-Forest", -9404.85f, -1343.52f, 50.11f },
 };
 
-char const* const SAWMILL_PIN_NAME = "Sawmill";
-char const* const SAWMILL_PIN_DESCRIPTION = "Used to mill logs into planks to be used with Woodworking.";
+// By leewheel 20261206 地图 POI 的标题与说明原为英文硬编码，玩家在地图悬停看到
+// "Sawmill / Used to mill logs into planks to be used with Woodworking." 未汉化。
+// 此串经 JSON 下发到客户端 DB_MapPOI，不走 DBC/locale 表，只能改这里。
+char const* const SAWMILL_PIN_NAME = "锯木厂";
+char const* const SAWMILL_PIN_DESCRIPTION = "用于把原木锯成木板，供木工专业使用。";
+// End By leewheel
 char const* const SAWMILL_PIN_TEXTURE = "lumber_tracking";   // the atlas the client's own pin uses
 
 // HideOnContinent | HasTooltip: the client's static pin carries both, so the pin

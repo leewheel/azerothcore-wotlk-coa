@@ -19,6 +19,7 @@
 #include <mutex>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 namespace AscensionCultist
 {
 namespace
@@ -94,8 +95,22 @@ void OverrideSpellVisual(Unit* unit, uint32 spell, uint32 visual)
 }
 void Copy(Unit* caster, Unit* target, uint32 id, uint32 amount)
 {
-    if (caster && target && target->IsAlive() && amount)
-        caster->CastCustomSpell(id, SPELLVALUE_BASE_POINT0, int32(std::min<uint32>(amount, INT32_MAX)), target, true);
+    if (!caster || !target || !target->IsAlive() || !amount)
+        return;
+    // By leewheel 20261206 复制链防自激：525062（复制伤害）打中死灵法师随从 50068 后，
+    // 随从的 DamageTaken（AscensionNecromancerSummons.cpp:592）会回手 Cast(me, me, 802353)，
+    // 这一击的伤害再回到复制光环里，两条链路交替嵌套
+    // （门禁实测 32 层、最外层内再套 95 次，被核心 trigger loop 防护拦下，
+    // 玩家侧表现为该次伤害丢失）。802353 本身不在 CultistCopies 表里，是随从的反击，
+    // 真正被反复触发的是 Copy() 里这条 CastCustomSpell。
+    // 这里用一次性重入标记：同一施法者的复制落地期间不再接受新的复制，切断同一线程内的递归放大。
+    static thread_local std::unordered_set<ObjectGuid> s_cultistCopyBusy;
+    ObjectGuid const& key = caster->GetGUID();
+    if (!s_cultistCopyBusy.insert(key).second)
+        return;
+    caster->CastCustomSpell(id, SPELLVALUE_BASE_POINT0, int32(std::min<uint32>(amount, INT32_MAX)), target, true);
+    s_cultistCopyBusy.erase(key);
+    // End By leewheel
 }
 void Mana(Player* player, uint32 amount)
 {
