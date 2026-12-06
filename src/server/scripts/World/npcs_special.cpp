@@ -2252,11 +2252,11 @@ public:
         if (!player->HasPlayerFlag(PLAYER_FLAGS_NO_XP_GAIN))
         {
             if (sWorld->getBoolConfig(CONFIG_TOGGLE_XP_ENABLED))
-                AddGossipItemFor(player, GOSSIP_MENU_EXP_NPC, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 1, toggleXpCost); // "I no longer wish to gain experience."
+                AddGossipItemFor(player, GOSSIP_MENU_EXP_NPC, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 1, toggleXpCost); // 选项：不再获取经验 //By leewheel 20261206
         }
         else
         {
-            AddGossipItemFor(player, GOSSIP_MENU_EXP_NPC, 1, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 2, toggleXpCost); // "I wish to start gaining experience again."
+            AddGossipItemFor(player, GOSSIP_MENU_EXP_NPC, 1, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 2, toggleXpCost); // 选项：重新开始获取经验 //By leewheel 20261206
         }
 
         SendGossipMenuFor(player, player->GetGossipTextId(creature), creature);
