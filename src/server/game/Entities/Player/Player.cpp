@@ -1499,7 +1499,13 @@ bool Player::TeleportTo(uint32 mapid, float x, float y, float z, float orientati
 
     // don't let enter battlegrounds without assigned battleground id (for example through areatrigger)...
     if (!InBattleground() && mEntry->IsBattlegroundOrArena())
-        return false;
+    {
+        if (!IsGameMaster())
+            return false;
+
+        if (FindMap() && !FindMap()->IsBattlegroundOrArena())
+            SetEntryPoint();
+    }
 
     // pussywizard: arena spectator, prevent teleporting from arena to instance/etc
     if (GetMapId() != mapid && IsSpectator() && mEntry->Instanceable())
@@ -6346,8 +6352,10 @@ void Player::CheckAreaExploreAndOutdoor()
         // PLAYER_EXPLORED_ZONES 的 128 个字段（4096 个位）上限，这些区域在客户端协议里根本
         // 没有位置可记，属数据缺口而非服务端错误；玩家和机器人都一样，按调试级记录即可，
         // 不再按逐格 ERROR 刷 Errors.log / Server.log。By leewheel 2026年11月2日
+        //By leewheel 2026年12月7日 上游 #15157 也把这条降到 DEBUG（同一个判断），保留我方带 COA 说明的版本。
         LOG_DEBUG("entities.player", "Area {} (flags {}) has an explore flag beyond the client's explored-zones block for (X: {} Y: {}) - field offset {} of {}, area not recorded.",
                   areaEntry->ID, areaEntry->flags, GetPositionX(), GetPositionY(), offset, PLAYER_EXPLORED_ZONES_SIZE);
+        //End By leewheel
         return;
     }
 
