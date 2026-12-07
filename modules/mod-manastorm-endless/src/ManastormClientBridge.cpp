@@ -686,7 +686,8 @@ bool ManastormClientBridge::HandleIncoming(WorldSession* session, WorldPacket co
         }
         if (HasPendingLoadoutUpdates(player))
         {
-            player->SendSystemMessage("A Manastorm loadout is still saving. Please try again in a moment.");
+            //By leewheel 20261208 上游新增的玩家提示，按本服规矩中文化
+            player->SendSystemMessage("法力风暴配装仍在保存中，请稍候再试。");
             SendEnterResult(player, ManastormNativeResult::EnterUnknown);
             return true;
         }

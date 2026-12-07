@@ -176,7 +176,7 @@ public:
             effect.DieSides != 1 || effect.SpellClassMask != flag96(512, 0, 4) ||
             effect.TargetA.GetTarget() != TARGET_UNIT_CASTER || effect.TargetB.GetTarget())
         {
-            LOG_ERROR("coa", "Skipped unexpected Cinderstorm Runes record {}", info->Id);
+            LOG_ERROR("coa", "跳过了异常的「余烬风暴符文」记录 {}", info->Id);
             return;
         }
         effect.ApplyAuraName = SPELL_AURA_MOD_DAMAGE_DONE_VERSUS_AURASTATE;
@@ -203,7 +203,7 @@ public:
             effect.MiscValue != SPELLMOD_CRIT_DAMAGE_BONUS || effect.BasePoints != 14 ||
             (effect.SpellClassMask != recorded && !covered))
         {
-            LOG_ERROR("coa", "Skipped unexpected Elements, Heed My Call! record {}", info->Id);
+            LOG_ERROR("coa", "跳过了异常的「元素，听我号令！」记录 {}", info->Id);
             return;
         }
         effect.SpellClassMask = recorded | hurricaneStrike;
@@ -276,7 +276,7 @@ public:
             effect.DieSides != 1 || effect.SpellClassMask != flag96(4096, 0, 0) ||
             effect.TargetA.GetTarget() != TARGET_UNIT_CASTER || effect.TargetB.GetTarget())
         {
-            LOG_ERROR("coa", "Skipped unexpected Glyphic Destruction record {}", info->Id);
+            LOG_ERROR("coa", "跳过了异常的「符文毁灭」记录 {}", info->Id);
             return;
         }
         effect.ApplyAuraName = SPELL_AURA_MOD_DAMAGE_DONE_VERSUS_AURASTATE;
@@ -304,7 +304,7 @@ public:
             effect.DieSides != 1 || effect.SpellClassMask != flag96(0, 16, 0) ||
             effect.TargetA.GetTarget() != TARGET_UNIT_CASTER || effect.TargetB.GetTarget())
         {
-            LOG_ERROR("coa", "Skipped unexpected Melting Runes record {}", info->Id);
+            LOG_ERROR("coa", "跳过了异常的「熔解符文」记录 {}", info->Id);
             return;
         }
         effect.ApplyAuraName = SPELL_AURA_MOD_DAMAGE_DONE_VERSUS_AURASTATE;
@@ -330,7 +330,7 @@ public:
             effect.SpellClassMask != flag96(0, 0, 0x40000) ||
             (effect.BasePoints != recorded && effect.BasePoints != additionalTargetsAndPrimary))
         {
-            LOG_ERROR("coa", "Skipped unexpected Primordial Fury record {}", info->Id);
+            LOG_ERROR("coa", "跳过了异常的「原初之怒」记录 {}", info->Id);
             return;
         }
         effect.BasePoints = additionalTargetsAndPrimary;

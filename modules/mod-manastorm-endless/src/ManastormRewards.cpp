@@ -1228,7 +1228,8 @@ bool ManastormRewards::AwardCoAGreedyReward(Player* player, ManastormRun const& 
         std::lock_guard<std::mutex> lock(_greedyRewardMutex);
         if (!_inFlightGreedyRewards.insert(guid).second)
         {
-            error = "Your previous Greedy Demon reward is still saving. Please try again in a moment.";
+            //By leewheel 20261208 上游新增的玩家提示，按本服规矩中文化
+            error = "你上一次的贪婪恶魔奖励仍在保存中，请稍候再试。";
             return false;
         }
     }

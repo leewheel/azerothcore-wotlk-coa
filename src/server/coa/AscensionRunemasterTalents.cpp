@@ -266,7 +266,7 @@ void ScaleForbiddenEngravingPowerTerms(SpellInfo* info)
         !(effectiveness.SpellClassMask & weaponEngravingFamilyFlags) || info->Effects[EFFECT_1].Effect ||
         info->Effects[EFFECT_2].Effect)
     {
-        LOG_ERROR("coa", "Skipped unexpected Forbidden Engraving record {}", info->Id);
+        LOG_ERROR("coa", "跳过了异常的「禁忌铭文」记录 {}", info->Id);
         return;
     }
 
@@ -295,7 +295,7 @@ void ExposeRuneshroudOrWaveforgedMarker(SpellInfo* info)
         return;
     if (!info->Effects[EFFECT_0].IsAura(SPELL_AURA_DUMMY))
     {
-        LOG_ERROR("coa", "Skipped unexpected Runeshroud or Waveforged marker record {}", info->Id);
+        LOG_ERROR("coa", "跳过了异常的「符文帷幕或波铸」标记记录 {}", info->Id);
         return;
     }
 

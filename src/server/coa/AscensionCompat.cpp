@@ -7258,7 +7258,8 @@ public:
         else
           ++unsubstitutedItemSetCollisions;
       }
-    LOG_INFO("coa", "Patching {} item appearances whose item is also an item set; {} have no substitute item",
+    //By leewheel 20261208 上游新增日志，按本服规矩中文化
+    LOG_INFO("coa", "正在修补 {} 个物品外观（其物品同时是一个物品套装）；其中 {} 个没有可替换的物品",
              _itemSetCollisionPatches.size(), unsubstitutedItemSetCollisions);
 
     ClientDBC vanity;
