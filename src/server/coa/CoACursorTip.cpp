@@ -401,6 +401,9 @@ void ResolveUnit(Player* player, ObjectGuid guid, CursorTipResult& result)
 
     if (!guid.IsCreatureOrVehicle())
     {
+        // 查不到也必须给出有效的 Kind，插件才会显示「服务端未给出」；
+        // 默认的 X 会让插件把整行静默丢掉，排查时分不清「没回包」和「查不到」。
+        result.Kind = "U";
         result.Reason = "NOT_FOUND";
         return;
     }
@@ -409,6 +412,8 @@ void ResolveUnit(Player* player, ObjectGuid guid, CursorTipResult& result)
     CreatureTemplate const* info = creature ? creature->GetCreatureTemplate() : sObjectMgr->GetCreatureTemplate(guid.GetEntry());
     if (!info)
     {
+        // 同上，保持 Kind 有效，别让提示框静默。
+        result.Kind = "U";
         result.Reason = "NOT_FOUND";
         return;
     }
@@ -874,6 +879,10 @@ void SendCursorTipReply(Player* player, CursorTipResult const& result)
 
     TruncateUtf8(payload, CursorTipMaxMessage);
 
+    // 排障用：和 chat_log 的 ADDON 私聊写同一个 logger，便于在 Chat.log 里
+    // 一眼看出「请求到了没」「回包发了没」。上线后这条量很小（每次悬停一条）。
+    LOG_INFO("chat.addon.whisper", "CoACursorTip 回包 {}: {}", player->GetName(), payload);
+
     WorldPacket packet;
     ChatHandler::BuildChatPacket(packet, CHAT_MSG_WHISPER, LANG_ADDON, player, player, payload);
     player->SendDirectMessage(&packet);
@@ -893,6 +902,8 @@ public:
 
         if (!message.starts_with(std::string(CursorTipPrefix) + "\t"))
             return true;
+
+        LOG_INFO("chat.addon.whisper", "CoACursorTip 请求 {}: {}", player->GetName(), message);
 
         // 节流：插件在提示框每次刷新都会问一次，别让它把服务端刷爆
         if (!AllowRequest(player->GetGUID()))
