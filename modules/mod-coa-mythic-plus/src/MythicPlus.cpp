@@ -332,6 +332,8 @@ namespace
         std::set<uint32> encounters;    // client encounter ids (DungeonEncounterExtra.dbc)
         bool finalKilled = false;
         uint32 champions = 0;           // Mythic Champions killed
+        uint32 deaths = 0;
+        uint32 deathPenaltyMs = 0;
         uint32 championsPlaced = 0;
         uint32 championsRequired = 0;
         BrickCause brick = BrickCause::NONE;
@@ -428,6 +430,19 @@ namespace
         player->SendDirectMessage(&data);
     }
 
+    uint32 DeathPenaltySeconds()
+    {
+        return sConfigMgr->GetOption<uint32>("MythicPlus.DeathPenaltySeconds", 5);
+    }
+
+    void SendDeaths(Player* player, Run const& run)
+    {
+        WorldPacket packet;
+        ChatHandler::BuildChatPacket(packet, CHAT_MSG_WHISPER, LANG_ADDON, player, player,
+            Acore::StringFormat("COAMythic\tDEATHS\t{}\t{}", run.deaths, run.deathPenaltyMs / IN_MILLISECONDS));
+        player->SendDirectMessage(&packet);
+    }
+
     // Everything a client needs to show a run it joins in the middle.
     void SendFullRun(Player* player, Run const& run)
     {
@@ -435,6 +450,7 @@ namespace
         SendState(player, run, run.state == STATE_COUNTDOWN ? STATE_RUNNING : run.state);
         SendProgress(player, run);
         SendTimer(player, run);
+        SendDeaths(player, run);
     }
 
     template<class F>
@@ -1288,8 +1304,8 @@ namespace
         if (timed)
             SetBestLevel(run.owner, run.level);
 
-        LOG_INFO("module", "Mythic+: instance {} map {} +{} done in {} s of {} s, upgrade +{}",
-            run.instanceId, run.mapId, run.level, run.elapsedMs / 1000, limit / 1000, upgrade);
+        LOG_INFO("module", "Mythic+: instance {} map {} +{} done in {} s of {} s, {} deaths, upgrade +{}",
+            run.instanceId, run.mapId, run.level, run.elapsedMs / 1000, limit / 1000, run.deaths, upgrade);
 
         CoAResurrectDeadPlayers(map);
         ClearRunSpawns(map);
@@ -1732,7 +1748,19 @@ class coa_mythic_plus_player : public PlayerScript
 {
 public:
     coa_mythic_plus_player() : PlayerScript("coa_mythic_plus_player",
-        { PLAYERHOOK_ON_PLAYER_RESURRECT, PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_UPDATE, PLAYERHOOK_ON_MAP_CHANGED }) { }
+        { PLAYERHOOK_ON_PLAYER_RESURRECT, PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_UPDATE, PLAYERHOOK_ON_MAP_CHANGED,
+          PLAYERHOOK_CAN_PLAYER_USE_PRIVATE_CHAT }) { }
+
+    bool OnPlayerCanUseChat(Player* player, uint32 type, uint32 language, std::string& message, Player* receiver) override
+    {
+        if (type != CHAT_MSG_WHISPER || language != LANG_ADDON || receiver != player || message != "COAMythic\tSYNC")
+            return true;
+        Map* map = player->FindMap();
+        std::lock_guard<std::recursive_mutex> guard(g_lock);
+        if (Run* run = map && map->IsDungeon() && !map->IsRaid() ? RunFor(map) : nullptr; run && run->Scaled())
+            SendDeaths(player, *run);
+        return false;
+    }
 
     void OnPlayerMapChanged(Player* player) override
     {
@@ -1967,8 +1995,33 @@ public:
         return RefusesToFight(target);
     }
 
+    void ChargeDeath(Player* player)
+    {
+        Map* map = player->FindMap();
+        if (!Enabled() || !map || !map->IsDungeon() || map->IsRaid())
+            return;
+        std::lock_guard<std::recursive_mutex> guard(g_lock);
+        Run* run = RunFor(map);
+        if (!run || run->state != STATE_RUNNING)
+            return;
+        uint32 const penaltyMs = DeathPenaltySeconds() * IN_MILLISECONDS;
+        ++run->deaths;
+        run->elapsedMs += penaltyMs;
+        run->deathPenaltyMs += penaltyMs;
+        ForEachPlayer(map, [run](Player* p)
+        {
+            SendTimer(p, *run);
+            SendDeaths(p, *run);
+        });
+    }
+
     void OnUnitDeath(Unit* unit, Unit* /*killer*/) override
     {
+        if (Player* player = unit->ToPlayer())
+        {
+            ChargeDeath(player);
+            return;
+        }
         Creature* creature = unit->ToCreature();
         if (!creature || !Enabled())
             return;
@@ -3346,6 +3399,7 @@ public:
             { "wings",    HandleWings,    SEC_ADMINISTRATOR, Console::Yes },
             { "setbest",  HandleSetBest,  SEC_ADMINISTRATOR, Console::Yes },
             { "elapsed",  HandleElapsed,  SEC_ADMINISTRATOR, Console::Yes },
+            { "deathpenalty", HandleDeathPenalty, SEC_ADMINISTRATOR, Console::Yes },
         };
         static ChatCommandTable commandTable =
         {
@@ -3378,13 +3432,16 @@ public:
             handler->PSendModuleSysMessage(MODULE_NAME, STR_NO_RUN_HERE);
             return true;
         }
+        //By leewheel 2026年12月9日 合上游 15209：新增 deaths 计数（死亡扣 5 秒并计入追踪）。
+        // 保留本服的多语言 module_string 通道，末位追加 deaths；deaths {} 已同步写进 29 号字符串的 8 语言。
         handler->PSendModuleSysMessage(MODULE_NAME, STR_GM_RUN_STATE,
             run->level, run->lfgId, uint32(run->state), run->elapsedMs / 1000, run->dungeon.timeLimitMs / 1000,
             run->forces, run->dungeon.forcesTotal, uint32(run->encounters.size()), run->dungeon.encountersRequired,
-            run->finalKilled ? "down" : "alive");
+            run->finalKilled ? "down" : "alive", run->deaths);
         handler->PSendModuleSysMessage(MODULE_NAME, STR_GM_WEEK_AFFIXES, run->rotation,
             AffixNames(run->affixes, handler->GetSessionDbLocaleIndex()));
         handler->PSendModuleSysMessage(MODULE_NAME, STR_GM_WING_FORCES, run->forcesAvailable, run->forcesScale);
+        //End By leewheel
         return true;
     }
 
@@ -3495,6 +3552,19 @@ public:
             return false;
         CharacterDatabase.DirectExecute("REPLACE INTO coa_mythic_best (guid, level) VALUES ({}, {})", target->GetGUID().GetCounter(), level);
         handler->PSendModuleSysMessage(MODULE_NAME, STR_GM_BEST_OF, target->GetName(), level);
+        return true;
+    }
+
+    static bool HandleDeathPenalty(ChatHandler* handler, Optional<uint32> expected)
+    {
+        uint32 const seconds = DeathPenaltySeconds();
+        if (expected && *expected != seconds)
+        {
+            handler->SendErrorMessage("MythicPlus.DeathPenaltySeconds is {}; expected {}.", seconds, *expected);
+            return false;
+        }
+
+        handler->PSendSysMessage("MythicPlus.DeathPenaltySeconds is {}.", seconds);
         return true;
     }
 

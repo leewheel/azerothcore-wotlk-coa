@@ -49,7 +49,8 @@ public:
     {
         BossControl::ClearRules();
         uint32 count = 0;
-        if (QueryResult result = WorldDatabase.Query("SELECT entry, rules, modes FROM coa_dungeon_boss_control"))
+        if (QueryResult result = WorldDatabase.Query(
+                "SELECT entry, rules, modes FROM coa_dungeon_boss_control ORDER BY entry, modes"))
         {
             do
             {
@@ -71,7 +72,13 @@ public:
                     //End By leewheel
                     rules.modes = DungeonMode::All;
                 }
-                BossControl::SetRules(entry, rules);
+                if (!BossControl::AddRules(entry, rules))
+                {
+                    LOG_ERROR("sql.sql",
+                        "coa_dungeon_boss_control entry {} modes {} overlap another row of the entry, ignoring it",
+                        entry, rules.modes);
+                    continue;
+                }
                 ++count;
             } while (result->NextRow());
         }
