@@ -37,6 +37,7 @@ void AddSC_AscensionCrowsCache();
 void AddSC_AscensionAsyncCharacterSave();
 void AddSC_AscensionAetherialReliquary();
 void AddSC_CoAProbeRelay();
+void AddSC_CoACursorTip();                  // 光标信息下发（配合客户端插件 idTip）//By leewheel 2026年12月8日
 void AddSC_AscensionCustomClassFallback();  // 自定义职业的原型职业映射 //By leewheel 2026年10月31日
 void AddSC_CoAChatLog();
 void AddSC_CoAPortablePartyPlatter();
@@ -917,6 +918,7 @@ void AddCoAScripts()
     AddSC_AscensionAsyncCharacterSave();
     AddSC_AscensionAetherialReliquary();
     AddSC_CoAProbeRelay();
+    AddSC_CoACursorTip();                   // 光标信息下发（配合客户端插件 idTip）//By leewheel 2026年12月8日
     AddSC_AscensionCustomClassFallback();
     AddSC_CoAChatLog();
     AddSC_CoAPortablePartyPlatter();
