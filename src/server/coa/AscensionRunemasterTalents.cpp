@@ -308,7 +308,9 @@ void BreakStealthOnFracture(SpellInfo* info)
     if (info->Effects[EFFECT_0].Effect != SPELL_EFFECT_SCHOOL_DAMAGE ||
         info->Effects[EFFECT_2].Effect != SPELL_EFFECT_POWER_BURN)
     {
-        LOG_ERROR("coa", "Skipped unexpected Fracture record {}", info->Id);
+        //By leewheel 2026年12月9日 日志中文化
+        LOG_ERROR("coa", "已跳过异常的「裂解」记录 {}", info->Id);
+        //End By leewheel
         return;
     }
 

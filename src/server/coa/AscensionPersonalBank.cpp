@@ -906,7 +906,9 @@ void RefuseDepositMoney(Player* player, WorldPacket const& packet)
     WithBankPacket<WorldPackets::Guild::GuildBankDepositMoney>(packet,
         [&](WorldPackets::Guild::GuildBankDepositMoney&)
         {
-            ChatHandler(player->GetSession()).SendSysMessage("This bank does not store gold.");
+            //By leewheel 2026年12月9日 汉化：上游 15265 新增的玩家提示，全项目中文化
+            ChatHandler(player->GetSession()).SendSysMessage("这个银行不存储金币。");
+            //End By leewheel
         });
 }
 
@@ -940,9 +942,11 @@ void RefuseBuyTab(Player* player, OpenBank const& bank, WorldPacket const& packe
     WithBankPacket<WorldPackets::Guild::GuildBankBuyTab>(packet,
         [&](WorldPackets::Guild::GuildBankBuyTab&)
         {
+            //By leewheel 2026年12月9日 汉化：上游 15265 新增的栏位提示
             ChatHandler(player->GetSession()).SendSysMessage(bank.OwnerKind == OWNER_REALM
-                ? "Realm Bank tabs are unlocked with a Realm Bank Tab Voucher."
-                : "Personal Bank tabs are unlocked with a Personal Bank Tab Voucher.");
+                ? "国度银行栏位需要使用「国度银行栏位凭证」解锁。"
+                : "个人银行栏位需要使用「个人银行栏位凭证」解锁。");
+            //End By leewheel
         });
 }
 
@@ -1316,21 +1320,27 @@ uint32 RefundStoredMoney()
             account) : nullptr;
         if (!recipient)
         {
-            LOG_WARN("coa", "Bank gold kept for owner kind {} id {} ({} copper): no living character off a challenge",
+            //By leewheel 2026年12月9日 日志中文化
+            LOG_WARN("coa", "银行金币暂留：归属类型 {} 编号 {}（{} 铜币），没有非挑战模式的存活角色可接收",
                 ownerKind, ownerId, money);
+            //End By leewheel
             continue;
         }
 
         ObjectGuid::LowType const guid = recipient->Fetch()[0].Get<uint32>();
+        //By leewheel 2026年12月9日 汉化：上游 15265 金币退还邮件的正文
         char const* body = ownerKind == OWNER_REALM
-            ? "The Realm Bank no longer stores gold. Here is the gold that was in it."
-            : "The Personal Bank no longer stores gold. Here is the gold that was in it.";
+            ? "国度银行已不再存储金币。这是原先存放在银行中的金币。"
+            : "个人银行已不再存储金币。这是原先存放在银行中的金币。";
+        //End By leewheel
         uint32 const partLimit = RefundPartLimit(account);
         CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
         for (uint64 left = money; left > 0;)
         {
             uint32 const part = uint32(std::min<uint64>(left, partLimit));
-            MailDraft("Bank gold returned", body)
+            //By leewheel 2026年12月9日 汉化：金币退还邮件的标题
+            MailDraft("银行金币已退还", body)
+            //End By leewheel
                 .AddMoney(part)
                 .SendMailTo(trans, MailReceiver(ObjectAccessor::FindPlayerByLowGUID(guid), guid),
                     MailSender(MAIL_NORMAL, 0, MAIL_STATIONERY_GM), MAIL_CHECK_MASK_NONE, 0, 365);
@@ -1339,8 +1349,10 @@ uint32 RefundStoredMoney()
         trans->Append("DELETE FROM mod_ascension_bank_money WHERE owner_kind = {} AND owner_id = {}",
             ownerKind, ownerId);
         CharacterDatabase.DirectCommitTransaction(trans);
-        LOG_INFO("coa", "Bank gold returned: owner kind {} id {}, {} copper mailed to character {}", ownerKind, ownerId,
+        //By leewheel 2026年12月9日 日志中文化
+        LOG_INFO("coa", "银行金币已退还：归属类型 {} 编号 {}，{} 铜币已邮寄给角色 {}", ownerKind, ownerId,
             money, guid);
+        //End By leewheel
         ++refunded;
     } while (rows->NextRow());
     return refunded;
@@ -1357,7 +1369,9 @@ public:
     void OnStartup() override
     {
         if (uint32 const refunded = AscensionPersonalBank::RefundStoredMoney())
-            LOG_INFO("coa", "Bank gold returned by mail for {} bank rows", refunded);
+            //By leewheel 2026年12月9日 日志中文化
+            LOG_INFO("coa", "已通过邮件退还 {} 条银行记录的金币", refunded);
+            //End By leewheel
     }
 };
 

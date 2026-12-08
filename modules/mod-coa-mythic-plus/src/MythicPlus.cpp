@@ -1304,8 +1304,10 @@ namespace
         if (timed)
             SetBestLevel(run.owner, run.level);
 
-        LOG_INFO("module", "Mythic+: instance {} map {} +{} done in {} s of {} s, {} deaths, upgrade +{}",
+        //By leewheel 2026年12月9日 日志中文化（合上游 15209 新增的 deaths 计数）
+        LOG_INFO("module", "大秘境：副本 {} 地图 {} +{} 完成，用时 {} 秒 / 限时 {} 秒，死亡 {} 次，升级 +{}",
             run.instanceId, run.mapId, run.level, run.elapsedMs / 1000, limit / 1000, run.deaths, upgrade);
+        //End By leewheel
 
         CoAResurrectDeadPlayers(map);
         ClearRunSpawns(map);
@@ -3560,11 +3562,15 @@ public:
         uint32 const seconds = DeathPenaltySeconds();
         if (expected && *expected != seconds)
         {
-            handler->SendErrorMessage("MythicPlus.DeathPenaltySeconds is {}; expected {}.", seconds, *expected);
+            //By leewheel 2026年12月9日 GM 命令输出中文化
+            handler->SendErrorMessage("MythicPlus.DeathPenaltySeconds 当前为 {}，期望 {}。", seconds, *expected);
+            //End By leewheel
             return false;
         }
 
-        handler->PSendSysMessage("MythicPlus.DeathPenaltySeconds is {}.", seconds);
+        //By leewheel 2026年12月9日 GM 命令输出中文化
+        handler->PSendSysMessage("MythicPlus.DeathPenaltySeconds 当前为 {}。", seconds);
+        //End By leewheel
         return true;
     }
 
