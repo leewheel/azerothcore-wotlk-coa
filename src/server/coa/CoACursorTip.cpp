@@ -7,15 +7,17 @@
  *       插件再显示在鼠标提示框内，便于排查光标图标丢失 / 错乱问题。
  *
  * 协议（全部走 LANG_ADDON 私聊，前缀 CoaCursor）：
- *   客户端 -> 服务端： CoaCursor \t Q \t <kind> \t <key>
+ *   客户端 -> 服务端： CoaCursor \t Q \t <kind> \t <seq> \t <key>
  *     kind = U → key 是 UnitGUID("mouseover") 的十六进制串（如 0xF130001234000001）
- *     kind = G → key 是 GameObject 提示框第一行显示的名字（服务端按玩家附近同名 GO 反查）
+ *     kind = G → key 是 GameObject 提示框上的名字，多行候选用 | 连起来
+ *                （提示框第一行不一定是物件名，插件会把前几行都送来，服务端逐个试）
  *                也允许直接给 0x 开头的 GUID 串（插件能拿到 GUID 时优先用）
- *   服务端 -> 客户端： CoaCursor \t R \t <kind> \t <entry> \t <guid> \t <name> \t <光标名> \t <mode> \t <依据> \t <额外>
- *     光标名   → 插件拼 Interface\Cursor\<光标名>.blp 显示
+ *     seq  → 插件自己递增的查询序号，原样回传，用来把回包挂回那一条提示框
+ *   服务端 -> 客户端： CoaCursor \t R \t <kind> \t <seq> \t <entry> \t <guid> \t <name> \t <光标名> \t <mode> \t <依据> \t <额外>
+ *     光标名   → 客户端真正会用的光标名（含 Unable 前缀）
  *     mode     → BUILTIN（内置光标模式的图标） / CUSTOM（IconName 自定义光标）
  *     依据     → 判定依据的英文代码，插件负责翻成中文
- *     额外     → k=v;k=v 形式（npcflag / goType / lockId / iconName / far / displayId）
+ *     额外     → k=v;k=v 形式（npcflag / goType / lockId / iconName / far / dist / reach / note）
  */
 
 //By leewheel 2026年12月8日
@@ -36,15 +38,18 @@
 #include "ScriptMgr.h"
 #include "Timer.h"
 #include "UnitDefines.h"
+#include "Vehicle.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <list>
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -101,6 +106,7 @@ CursorModeName const s_cursorModeTable[] =
 struct CursorTipResult
 {
     std::string Kind = "X";          // U 生物 / P 玩家 / G 物件 / X 未找到
+    std::string Seq;                 // 插件给的查询序号，原样回传，插件靠它把回包挂回那条提示框
     uint32 Entry = 0;
     std::string Guid;
     std::string Name;
@@ -109,6 +115,20 @@ struct CursorTipResult
     std::string Reason = "NONE";
     std::string Extra;
 };
+
+// 客户端算距离用的是 CGUnit_C::GetDistanceToPos：dx*dx+dy*dy+dz*dz，
+// 不扣双方体积，也不开方。服务端 GetDistance() 开了方还扣了体积，
+// 拿去做 reach*reach < distance 这种平方比较会得出不同结论，所以这里自己按同样公式算。
+float SquaredDistance(WorldObject const* left, WorldObject const* right)
+{
+    Position const& a = left->GetPosition();
+    Position const& b = right->GetPosition();
+    float dx = a.m_positionX - b.m_positionX;
+    float dy = a.m_positionY - b.m_positionY;
+    float dz = a.m_positionZ - b.m_positionZ;
+
+    return dx * dx + dy * dy + dz * dz;
+}
 
 // 查询节流表，PlayerScript 的钩子会在多个地图线程里跑，必须加锁
 std::mutex g_throttleMutex;
@@ -245,63 +265,45 @@ bool IsBuiltinCursorName(std::string const& iconName)
     return false;
 }
 
-// 任务关系判定：对应客户端 CGObject_C::GetQuestGiverCursor 的意图（可接 → Quest，可交 → QuestTurnIn）
-// 返回 true 表示命中任务光标
-bool ResolveQuestCursor(Player* player, uint32 entry, bool isGameObject, std::string& cursorName, std::string& reason)
+// 任务光标：对应客户端 CGObject_C::GetQuestGiverCursor（Object_C.cpp 975）。
+//
+// 客户端读的是 CGObject_C::m_questStatus，而这个值只有一个来源：
+// 服务端 Player::GetQuestDialogStatus() 的结果经 SMSG_QUESTGIVER_STATUS 下发。
+// 所以这里直接用同一个函数，枚举值一一对应，不再自己按 queststarter/questender 猜：
+//   2/3/4/5/7/8 -> Quest（可接：低等级可接、可重复领赏、进行中、可接）
+//   6           -> QuestRepeatable（可重复领赏）
+//   9/10        -> QuestTurnIn（可交，9 是小地图不打黄点的那档）
+//
+// 上一版按「有没有任务关系 + 玩家状态是不是 NONE」判，漏了等级、前置、任务是否已放弃，
+// 玩家正站在任务 NPC 面前（客户端头上顶着「?」）也会被判成"无交互"，提示框于是报成 UnablePoint。
+bool ResolveQuestCursor(Player* player, Object* questGiver, std::string& cursorName, std::string& reason)
 {
-    bool hasAvailable = false;
-    bool hasComplete = false;
-    bool hasRepeatable = false;
-
-    QuestRelationBounds relations = isGameObject
-        ? sObjectMgr->GetGOQuestRelationBounds(entry)
-        : sObjectMgr->GetCreatureQuestRelationBounds(entry);
-
-    for (QuestRelations::const_iterator itr = relations.first; itr != relations.second; ++itr)
+    switch (player->GetQuestDialogStatus(questGiver))
     {
-        uint32 questId = itr->second;
-        if (player->GetQuestStatus(questId) != QUEST_STATUS_NONE)
-            continue;
+        case DIALOG_STATUS_LOW_LEVEL_AVAILABLE:
+        case DIALOG_STATUS_LOW_LEVEL_REWARD_REP:
+        case DIALOG_STATUS_LOW_LEVEL_AVAILABLE_REP:
+        case DIALOG_STATUS_INCOMPLETE:
+        case DIALOG_STATUS_AVAILABLE:
+        case DIALOG_STATUS_AVAILABLE_REP:
+            cursorName = "Quest";
+            reason = "QUEST";
+            return true;
 
-        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-        if (!quest)
-            continue;
+        case DIALOG_STATUS_REWARD_REP:
+            cursorName = "QuestRepeatable";
+            reason = "QUEST_REPEAT";
+            return true;
 
-        hasAvailable = true;
-        if (quest->IsRepeatable())
-            hasRepeatable = true;
+        case DIALOG_STATUS_REWARD2:
+        case DIALOG_STATUS_REWARD:
+            cursorName = "QuestTurnIn";
+            reason = "QUEST_TURNIN";
+            return true;
+
+        default:
+            return false;
     }
-
-    QuestRelationBounds involved = isGameObject
-        ? sObjectMgr->GetGOQuestInvolvedRelationBounds(entry)
-        : sObjectMgr->GetCreatureQuestInvolvedRelationBounds(entry);
-
-    for (QuestRelations::const_iterator itr = involved.first; itr != involved.second; ++itr)
-    {
-        uint32 questId = itr->second;
-        QuestStatus status = player->GetQuestStatus(questId);
-        if (status == QUEST_STATUS_COMPLETE)
-        {
-            hasComplete = true;
-            break;
-        }
-    }
-
-    if (hasComplete)
-    {
-        cursorName = "QuestTurnIn";
-        reason = "QUEST_TURNIN";
-        return true;
-    }
-
-    if (hasAvailable)
-    {
-        cursorName = hasRepeatable ? "QuestRepeatable" : "Quest";
-        reason = hasRepeatable ? "QUEST_REPEAT" : "QUEST";
-        return true;
-    }
-
-    return false;
 }
 
 // 生物 npcflag → 光标，顺序严格照客户端 CursorTrackUnit 的分支顺序
@@ -343,7 +345,7 @@ bool ResolveNpcFlagCursor(uint32 npcFlag, std::string& cursorName, std::string& 
         reason = "NPC_BANK";
         return true;
     }
-    if (npcFlag & (UNIT_NPC_FLAG_PETITIONER | UNIT_NPC_FLAG_TABARDDESIGNER | UNIT_NPC_FLAG_BATTLEMASTER))
+    if (npcFlag & (UNIT_NPC_FLAG_PETITIONER | UNIT_NPC_FLAG_TABARDDESIGNER | UNIT_NPC_FLAG_BATTLEMASTER | UNIT_NPC_FLAG_GUILD_BANKER))
     {
         cursorName = "Speak";
         reason = "NPC_BATTLEMASTER";
@@ -373,10 +375,14 @@ bool ResolveNpcFlagCursor(uint32 npcFlag, std::string& cursorName, std::string& 
         reason = "NPC_GOSSIP";
         return true;
     }
+    //By leewheel 2026年12月9日 客户端 CursorTrackUnit（WorldFrame.cpp 721）对 0x1000000
+    // 用的是 INTERACT / INTERACT_ERROR，不是载具光标。上一版映射成 vehichleCursor 是错的，
+    // 会把「法术点击」类的 NPC 报成载具图标。载具光标在客户端是另一支
+    // （CanBeSpellClickedByLocalPlayer），放在链尾单独判，见 ResolveUnit。
     if (npcFlag & UNIT_NPC_FLAG_SPELLCLICK)
     {
-        cursorName = "vehichleCursor";
-        reason = "NPC_VEHICLE";
+        cursorName = "Interact";
+        reason = "NPC_INTERACT";
         return true;
     }
 
@@ -394,8 +400,31 @@ void ResolveUnit(Player* player, ObjectGuid guid, CursorTipResult& result)
         result.Entry = guid.GetCounter();
         Player* target = ObjectAccessor::FindPlayer(guid);
         result.Name = target ? target->GetName() : "";
-        result.CursorName = "Interact";
-        result.Reason = "PLAYER";
+
+        // 客户端对玩家走的是同一套：npcflag 为 0 → 拾取 → 剥皮 → 可攻击。
+        // 玩家没有 npcflag，尸体那一支也不成立，所以只剩「能不能攻击」：
+        // 敌对 → Attack / UnableAttack（按近战距离），其余 → 复位成 Point。
+        // 上一版固定报 Interact 是错的：友好玩家客户端根本不换光标。
+        float distance2 = target ? SquaredDistance(player, target) : 0.0f;
+        if (target && player->IsValidAttackTarget(target))
+        {
+            float range = player->GetMeleeRange(target);
+            if (range <= 0.0f)
+                range = 5.0f;
+
+            bool unable = range * range < distance2;
+            result.CursorName = unable ? "UnableAttack" : "Attack";
+            result.Reason = "ATTACK";
+            AppendExtraUInt(result.Extra, "far", unable ? 1 : 0);
+            AppendExtraUInt(result.Extra, "reach", uint32(range));
+            AppendExtraUInt(result.Extra, "dist", uint32(std::sqrt(distance2)));
+        }
+        else
+        {
+            result.CursorName = "Point";
+            result.Reason = "NONE";
+        }
+
         return;
     }
 
@@ -425,76 +454,131 @@ void ResolveUnit(Player* player, ObjectGuid guid, CursorTipResult& result)
     AppendExtraHex(result.Extra, "npcflag", info->npcflag);
     AppendExtra(result.Extra, "iconName", info->IconName);
 
-    // 客户端超距判定原文（WorldFrame.cpp 677）：
-    //     float reach = unit->m_unitFieldCombatreach + 4.0f;
-    //     int32_t unable = reach * reach < distance;      // 注意 distance 是「平方」
-    // 客户端那个 distance 来自 CGUnit_C::GetDistanceToPos，返回的是 dx*dx+dy*dy+dz*dz，
-    // 而且不扣任何体积。服务端 GetDistance() 返回的是开过方的线性距离，还扣了双方体积，
-    // 两者不能混着比 —— 之前写成 reach * reach < distance 是把平方和线性拿去比，
-    // 单位不一致，结论会随距离乱跳。这里统一换成平方比较。
-    uint32 unable = 0;
+    // 距离：客户端 CursorTrackUnit 用 CGUnit_C::GetDistanceToPos（平方、不扣体积），
+    // 这里按同样公式算，下面每一支都用它做平方比较。
+    float distance2 = creature ? SquaredDistance(player, creature) : 0.0f;
     if (creature)
-    {
-        float reach = creature->GetCombatReach() + 4.0f;
-        float distance = player->GetDistance(creature);
-        unable = (reach * reach < distance * distance) ? 1 : 0;
+        AppendExtraUInt(result.Extra, "dist", uint32(std::sqrt(distance2)));
 
-        AppendExtraUInt(result.Extra, "far", unable);
-        AppendExtraUInt(result.Extra, "dist", uint32(distance));
+    //By leewheel 2026年12月9日 下面的分支顺序严格照客户端 WorldFrame.cpp 659 起的 CursorTrackUnit：
+    // 1) npcflag 非 0 且可交互 —— 任务 → IconName → npcflag 链 → 复位，整块内部一定 return；
+    // 2) 尸体可拾取 → Pickup / LootAll；
+    // 3) 可剥皮 → Skin / Mine / Gather（服务端判不了，跳过）；
+    // 4) 可攻击 → Attack / UnableAttack（按玩家近战距离）；
+    // 5) 都不是 → Point。
+    // 上一版最致命的缺口就是第 4 支根本没写：野猪这类 npcflag=0 的敌对生物一律被报成 Point／UnablePoint，
+    // 而客户端实际给的是彩色宝剑（Attack）/灰色宝剑（UnableAttack）。
+    if (info->npcflag != 0 && !(creature && !creature->IsAlive()))
+    {
+        // 这一支的超距公式：reach = 战斗半径 + 4，reach*reach < distance 时用 Unable 版
+        float reach = (creature ? creature->GetCombatReach() : 0.0f) + 4.0f;
+        bool unable = creature && (reach * reach < distance2);
+        AppendExtraUInt(result.Extra, "far", unable ? 1 : 0);
         AppendExtraUInt(result.Extra, "reach", uint32(reach));
-    }
 
-    // 1. 任务光标优先（客户端 GetQuestGiverCursor 拿到的也是 CURSORMODE，
-    //    超距时同样会被换成对应 Error 模式，即 Unable 前缀版本）
-    if (ResolveQuestCursor(player, info->Entry, false, result.CursorName, result.Reason))
-    {
+        // 1.1 任务光标优先（客户端 GetCursorOverride → GetQuestGiverCursor）
+        if (creature && ResolveQuestCursor(player, creature, result.CursorName, result.Reason))
+        {
+            result.Mode = "BUILTIN";
+
+            if (unable)
+                result.CursorName = "Unable" + result.CursorName;
+
+            return;
+        }
+
+        // 1.2 creature_template.IconName 自定义光标
+        if (!info->IconName.empty())
+        {
+            result.CursorName = info->IconName;
+            result.Mode = IsBuiltinCursorName(info->IconName) ? "BUILTIN" : "CUSTOM";
+            result.Reason = "ICON";
+
+            if (IsDirectionCursor(info->IconName))
+                AppendExtra(result.Extra, "hdVariant", "Directions2/Directions4");
+
+            if (unable)
+                result.CursorName = "Unable" + result.CursorName;
+
+            return;
+        }
+
+        // 1.3 npcflag 链
+        if (ResolveNpcFlagCursor(info->npcflag, result.CursorName, result.Reason))
+        {
+            result.Mode = "BUILTIN";
+
+            if (unable)
+                result.CursorName = "Unable" + result.CursorName;
+
+            return;
+        }
+
+        // 1.4 链尾：载具（客户端 CanBeSpellClickedByLocalPlayer → VEHICLE_CURSOR）
+        if (creature && creature->GetVehicleKit() && creature->GetVehicleKit()->GetAvailableSeatCount() > 0)
+        {
+            result.CursorName = unable ? "UnablevehichleCursor" : "vehichleCursor";
+            result.Mode = "BUILTIN";
+            result.Reason = "NPC_VEHICLE";
+            return;
+        }
+
+        // 1.5 都不命中 → 客户端 CursorResetMode()
+        result.CursorName = "Point";
         result.Mode = "BUILTIN";
-
-        // 任务光标里唯一不能被加 Unable 的是 QuestTurnIn/QuestRepeatable 之外的情况，
-        // 客户端一律用 *_ERROR_CURSOR，也就是 Unable 前缀，这里如实照做
-        if (unable && result.CursorName != "Point")
-            result.CursorName = "Unable" + result.CursorName;
-
+        result.Reason = "NONE";
         return;
     }
 
-    // 2. creature_template.IconName 自定义光标
-    if (!info->IconName.empty())
+    // 2. 尸体拾取（客户端 CanBeLooted → Pickup / LootAll）
+    if (creature && !creature->IsAlive())
     {
-        result.CursorName = info->IconName;
-        result.Mode = IsBuiltinCursorName(info->IconName) ? "BUILTIN" : "CUSTOM";
-        result.Reason = "ICON";
+        if (creature->GetLootRecipient() == player || player->GetLootGUID() == guid)
+        {
+            result.CursorName = "Pickup";
+            result.Mode = "BUILTIN";
+            result.Reason = "LOOT";
+            return;
+        }
 
-        // Directions 这类名字会被客户端按光标尺寸改写成 Directions2 / Directions4
-        if (IsDirectionCursor(info->IconName))
-            AppendExtra(result.Extra, "hdVariant", "Directions2/Directions4");
-
-        // 客户端 GetCursorOverride 原文：unable 时把名字拼成 "Unable" + iconName 再查表，
-        // 查不到就落到 NUM_CURSOR_MODES 走自定义路径，文件名照样带 Unable 前缀
-        if (unable)
-            result.CursorName = "Unable" + result.CursorName;
-
-        return;
+        if (creature->GetLootRecipient())
+        {
+            result.CursorName = "UnablePickup";
+            result.Mode = "BUILTIN";
+            result.Reason = "LOOT_OTHER";
+            return;
+        }
+        // 没人认领的尸体会继续往下走，客户端这一支也是不成立
     }
 
-    // 3. npcflag 分支（客户端每个分支都是 unable ? *_ERROR_CURSOR : *_CURSOR）
-    if (ResolveNpcFlagCursor(info->npcflag, result.CursorName, result.Reason))
+    // 3. 剥皮分支：客户端要拿本地的剥皮法术射程，服务端没有同源数据，跳过（已知缺口）
+    // 4. 可攻击：客户端 CanAttackNow → 近战距离内 Attack，超出 UnableAttack
+    if (creature && player->IsValidAttackTarget(creature))
     {
+        float range = player->GetMeleeRange(creature);
+        if (range <= 0.0f)
+            range = 5.0f;
+
+        bool unable = range * range < distance2;
+        result.CursorName = unable ? "UnableAttack" : "Attack";
         result.Mode = "BUILTIN";
-
-        if (unable)
-            result.CursorName = "Unable" + result.CursorName;
-
+        result.Reason = "ATTACK";
+        AppendExtraUInt(result.Extra, "far", unable ? 1 : 0);
+        AppendExtraUInt(result.Extra, "reach", uint32(range));
+        AppendExtra(result.Extra, "note", "近战距离判定，不含剥皮/法术射程");
         return;
     }
 
-    // 4. 什么都不命中就是普通指针
+    // 5. 什么都不命中就是普通指针
     result.CursorName = "Point";
     result.Mode = "BUILTIN";
     result.Reason = "NONE";
 }
 
-// 附近同名 GameObject 反查器：插件拿不到 GO 的 GUID，只能送提示框上的名字
+// 附近同名 GameObject 反查器：插件拿不到 GO 的 GUID，只能送提示框上的名字。
+//By leewheel 2026年12月9日 名字比对改成大小写不敏感（客户端 CStrCmpI 那一套），
+// 并把「提示框有多行、第一行不是物件名」的情况考虑进来：插件会把提示框里几行候选名
+// 用 | 连起来一起送来，这里逐个试，命中哪一个都算。
 class CursorTipGameObjectNameCheck
 {
 public:
@@ -507,10 +591,33 @@ public:
             return false;
 
         // 客户端显示的名字是服务端按客户端语种下发过的，两种都要比
-        if (go->GetName() == _name)
+        if (SameName(go->GetName(), _name))
             return true;
 
-        return go->GetNameForLocaleIdx(_player->GetSession()->GetSessionDbLocaleIndex()) == _name;
+        return SameName(go->GetNameForLocaleIdx(_player->GetSession()->GetSessionDbLocaleIndex()), _name);
+    }
+
+private:
+    // 大小写不敏感比较（只处理 ASCII，物件名不会是别的编码）
+    static bool SameName(std::string const& left, std::string const& right)
+    {
+        if (left.size() != right.size())
+            return false;
+
+        for (size_t i = 0; i < left.size(); ++i)
+        {
+            char a = left[i];
+            char b = right[i];
+            if (a >= 'A' && a <= 'Z')
+                a = char(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z')
+                b = char(b - 'A' + 'a');
+
+            if (a != b)
+                return false;
+        }
+
+        return true;
     }
 
 private:
@@ -760,6 +867,21 @@ void ResolveGameObjectByObject(Player* player, GameObject* go, CursorTipResult& 
         return;
     }
 
+    // 0.8 任务类物件：客户端 CGGameObject_C_Type_QuestGiver::CanChangeCursor 先问任务光标，
+    //     拿不到才回落基类（IconName / 锁 / Interact）。判据同样是服务端下发的 m_questStatus。
+    if (info->type == GAMEOBJECT_TYPE_QUESTGIVER)
+    {
+        if (ResolveQuestCursor(player, go, result.CursorName, result.Reason))
+        {
+            result.Mode = "BUILTIN";
+
+            if (!GameObjectUsableNow(player, go))
+                result.CursorName = "Unable" + result.CursorName;
+
+            return;
+        }
+    }
+
     // 1. gameobject_template.IconName 优先（客户端这一支会拼 Unable 前缀）
     if (!info->IconName.empty())
     {
@@ -829,43 +951,64 @@ bool ResolveGameObject(Player* player, std::string const& key, CursorTipResult& 
         return true;
     }
 
-    // 只能给名字：在玩家附近找同名的，优先取最近的一个
-    std::list<GameObject*> matches;
-    CursorTipGameObjectNameCheck check(player, key);
-    Acore::GameObjectListSearcher<CursorTipGameObjectNameCheck> searcher(player, matches, check);
-    Cell::VisitObjects(player, searcher, CursorTipSearchRange);
-
-    if (matches.empty())
+    // 只能给名字：插件把提示框里可能出现的几行名字用 | 连起来一起送来，逐个试。
+    //By leewheel 2026年12月9日 只试第一行的话，面板/其他插件在物件名上面加了一行类别标题
+    // （比如矿脉提示框第一行是"矿物"），服务端就永远反查不到，提示框也就一行都不出。
+    std::vector<std::string> candidates;
+    size_t start = 0;
+    while (start <= key.size())
     {
-        result.Name = key;
-        result.Reason = "NOT_FOUND";
-        return false;
+        size_t bar = key.find('|', start);
+        std::string piece = key.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+
+        if (!piece.empty())
+            candidates.push_back(piece);
+
+        if (bar == std::string::npos)
+            break;
+
+        start = bar + 1;
     }
 
-    GameObject* nearest = nullptr;
-    float bestDistance = 0.0f;
-    for (GameObject* go : matches)
+    if (candidates.empty())
+        candidates.push_back(key);
+
+    for (std::string const& name : candidates)
     {
-        if (!go)
+        std::list<GameObject*> matches;
+        CursorTipGameObjectNameCheck check(player, name);
+        Acore::GameObjectListSearcher<CursorTipGameObjectNameCheck> searcher(player, matches, check);
+        Cell::VisitObjects(player, searcher, CursorTipSearchRange);
+
+        if (matches.empty())
             continue;
 
-        float distance = player->GetDistance(go);
-        if (!nearest || distance < bestDistance)
+        GameObject* nearest = nullptr;
+        float bestDistance = 0.0f;
+        for (GameObject* go : matches)
         {
-            nearest = go;
-            bestDistance = distance;
+            if (!go)
+                continue;
+
+            float distance = player->GetDistance(go);
+            if (!nearest || distance < bestDistance)
+            {
+                nearest = go;
+                bestDistance = distance;
+            }
         }
+
+        if (!nearest)
+            continue;
+
+        ResolveGameObjectByObject(player, nearest, result);
+        return true;
     }
 
-    if (!nearest)
-    {
-        result.Name = key;
-        result.Reason = "NOT_FOUND";
-        return false;
-    }
-
-    ResolveGameObjectByObject(player, nearest, result);
-    return true;
+    // 一个都没命中：把送来的候选名原样带回，老大的提示框上就能看到到底拿哪个名字在查
+    result.Name = key;
+    result.Reason = "NOT_FOUND";
+    return false;
 }
 
 void SendCursorTipReply(Player* player, CursorTipResult const& result)
@@ -873,15 +1016,18 @@ void SendCursorTipReply(Player* player, CursorTipResult const& result)
     std::string name = result.Name;
     TruncateUtf8(name, 60);
 
-    std::string payload = std::string(CursorTipPrefix) + "\tR\t" + result.Kind + "\t" +
+    //By leewheel 2026年12月9日 回包里带上插件给的查询序号（Seq）：插件靠它把回包挂回
+    // 那一条提示框，不再依赖「名字 / GUID 字符串完全一致」这种脆弱的对齐方式。
+    std::string payload = std::string(CursorTipPrefix) + "\tR\t" + result.Kind + "\t" + result.Seq + "\t" +
         std::to_string(result.Entry) + "\t" + result.Guid + "\t" + name + "\t" +
         result.CursorName + "\t" + result.Mode + "\t" + result.Reason + "\t" + result.Extra;
 
     TruncateUtf8(payload, CursorTipMaxMessage);
 
-    // 排障用：和 chat_log 的 ADDON 私聊写同一个 logger，便于在 Chat.log 里
-    // 一眼看出「请求到了没」「回包发了没」。上线后这条量很小（每次悬停一条）。
-    LOG_INFO("chat.addon.whisper", "CoACursorTip 回包 {}: {}", player->GetName(), payload);
+    // 排障用：只记「查不到」这一种，其它情况插件提示框上已经写着「已回包 #序号」，
+    // 不需要再往 Chat.log 里灌。
+    if (result.Reason == "NOT_FOUND")
+        LOG_INFO("chat.addon.whisper", "CoACursorTip 未命中 {}: {}", player->GetName(), payload);
 
     WorldPacket packet;
     ChatHandler::BuildChatPacket(packet, CHAT_MSG_WHISPER, LANG_ADDON, player, player, payload);
@@ -903,18 +1049,22 @@ public:
         if (!message.starts_with(std::string(CursorTipPrefix) + "\t"))
             return true;
 
-        LOG_INFO("chat.addon.whisper", "CoACursorTip 请求 {}: {}", player->GetName(), message);
+        //By leewheel 2026年12月9日 插件改成 0.25 秒重问一次（提示框开着就一直问），
+        // 每条请求都写日志会把 Chat.log 刷爆，所以请求侧不再记录。
+        // 回包侧只留「查不到」这一种，量极小，排查时还能靠它确认到底是哪一步没命中。
 
         // 节流：插件在提示框每次刷新都会问一次，别让它把服务端刷爆
         if (!AllowRequest(player->GetGUID()))
             return false;
 
-        // 拆包：前缀 \t Q \t 类型 \t 键
+        // 拆包：前缀 \t Q \t 类型 \t 序号 \t 键
         size_t firstTab = message.find('\t');
         size_t secondTab = message.find('\t', firstTab + 1);
         size_t thirdTab = message.find('\t', secondTab + 1);
+        size_t fourthTab = message.find('\t', thirdTab + 1);
 
-        if (firstTab == std::string::npos || secondTab == std::string::npos || thirdTab == std::string::npos)
+        if (firstTab == std::string::npos || secondTab == std::string::npos ||
+            thirdTab == std::string::npos || fourthTab == std::string::npos)
             return false;
 
         std::string const action = message.substr(firstTab + 1, secondTab - firstTab - 1);
@@ -922,9 +1072,11 @@ public:
             return false;
 
         std::string const kind = message.substr(secondTab + 1, thirdTab - secondTab - 1);
-        std::string const key = message.substr(thirdTab + 1);
+        std::string const seq = message.substr(thirdTab + 1, fourthTab - thirdTab - 1);
+        std::string const key = message.substr(fourthTab + 1);
 
         CursorTipResult result;
+        result.Seq = seq;
         if (kind == "U")
         {
             ObjectGuid guid = ParseGuidString(key);
