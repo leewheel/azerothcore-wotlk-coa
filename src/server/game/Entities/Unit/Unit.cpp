@@ -2729,6 +2729,17 @@ float Unit::GetEffectiveResistChance(Unit const* owner, SpellSchoolMask schoolMa
     return std::min(victimResistance / (victimResistance + resistanceConstant), 0.75f);
 }
 
+static void NotifyCombatLogAbsorb(AuraEffect const* absorbAurEff, Unit const* victim, Unit const* attacker,
+    SpellInfo const* spellInfo, int32 absorbed)
+{
+    if (absorbed <= 0)
+        return;
+    if (Map* map = victim->FindMap(); map && map->IsCombatLoggingEnabled())
+        sScriptMgr->OnCombatLogAbsorb(map, absorbAurEff->GetCaster(), absorbAurEff->GetCasterGUID(), victim,
+            absorbAurEff->GetId(), uint32(absorbed), attacker,
+            attacker ? attacker->GetGUID() : ObjectGuid::Empty, spellInfo ? spellInfo->Id : 0);
+}
+
 void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
 {
     Unit* victim = dmgInfo.GetVictim();
@@ -2880,6 +2891,7 @@ void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
         AddPct(currentAbsorb, -auraAbsorbMod);
 
         dmgInfo.AbsorbDamage(currentAbsorb);
+        NotifyCombatLogAbsorb(absorbAurEff, victim, attacker, spellInfo, currentAbsorb);
 
         tempAbsorb = currentAbsorb;
         absorbAurEff->GetBase()->CallScriptEffectAfterAbsorbHandlers(absorbAurEff, aurApp, dmgInfo, tempAbsorb);
@@ -2942,6 +2954,7 @@ void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
         currentAbsorb = currentAbsorb ? int32(float(currentAbsorb) * (float(manaTaken) / float(manaReduction))) : 0;
 
         dmgInfo.AbsorbDamage(currentAbsorb);
+        NotifyCombatLogAbsorb(absorbAurEff, victim, attacker, spellInfo, currentAbsorb);
 
         tempAbsorb = currentAbsorb;
         absorbAurEff->GetBase()->CallScriptEffectAfterManaShieldHandlers(absorbAurEff, aurApp, dmgInfo, tempAbsorb);
@@ -7800,9 +7813,14 @@ void Unit::SendSpellNonMeleeDamageLog(SpellNonMeleeDamage* log)
     SendMessageToSet(&data, true);
 
     if (Map* map = FindMap(); map && map->IsCombatLoggingEnabled())
-        sScriptMgr->OnCombatLogDamage(map, log->attacker, log->attacker ? log->attacker->GetGUID() : ObjectGuid::Empty,
-            log->target, log->spellInfo->Id, log->schoolMask, CombatLogDamageKind::Spell, damage,
-            overkill > 0 ? overkill : 0, absorb, log->resist, log->blocked, (log->HitInfo & SPELL_HIT_TYPE_CRIT) != 0);
+    {
+        Unit const* combatLogSource = log->reflectionSource ? log->reflectionSource : log->attacker;
+        sScriptMgr->OnCombatLogDamage(map, combatLogSource,
+            combatLogSource ? combatLogSource->GetGUID() : ObjectGuid::Empty, log->target,
+            log->spellInfo->Id, log->schoolMask, CombatLogDamageKind::Spell, damage,
+            overkill > 0 ? overkill : 0, log->absorb, log->resist, log->blocked,
+            (log->HitInfo & SPELL_HIT_TYPE_CRIT) != 0);
+    }
 }
 
 void Unit::SendSpellNonMeleeDamageLog(Unit* target, SpellInfo const* spellInfo, uint32 Damage, SpellSchoolMask damageSchoolMask, uint32 AbsorbedDamage, uint32 Resist, bool PhysicalDamage, uint32 Blocked, bool CriticalHit /*= false*/, bool Split /*= false*/)
@@ -7892,7 +7910,7 @@ void Unit::SendPeriodicAuraLog(SpellPeriodicAuraLogInfo* pInfo)
                 if (Map* map = FindMap(); map && map->IsCombatLoggingEnabled())
                     sScriptMgr->OnCombatLogDamage(map, aura->GetCaster(), aura->GetCasterGUID(), this, aura->GetId(),
                         aura->GetSpellInfo()->GetSchoolMask(), CombatLogDamageKind::Periodic, damage, pInfo->overDamage,
-                        absorb, pInfo->resist, 0, pInfo->critical);
+                        pInfo->absorb, pInfo->resist, 0, pInfo->critical);
             }
             break;
         case SPELL_AURA_PERIODIC_HEAL:
@@ -8088,7 +8106,7 @@ void Unit::SendAttackStateUpdate(CalcDamageInfo* damageInfo)
     if (Map* map = FindMap(); map && map->IsCombatLoggingEnabled())
     {
         uint32 const damage = tmpDamage[0] + tmpDamage[1];
-        uint32 const absorbed = tmpAbsorb[0] + tmpAbsorb[1];
+        uint32 const absorbed = damageInfo->damages[0].absorb + damageInfo->damages[1].absorb;
         if (SpellMissInfo const missInfo = CombatLogSwingMissInfo(*damageInfo, damage))
             sScriptMgr->OnCombatLogMiss(map, damageInfo->attacker, damageInfo->target, 0, false, uint8(missInfo),
                 missInfo == SPELL_MISS_ABSORB ? absorbed : 0);
