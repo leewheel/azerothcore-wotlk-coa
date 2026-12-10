@@ -283,7 +283,17 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
 #endif
     {
         uint32 lErrno = mysql_errno(m_Mysql);
-        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        //By leewheel 20261210 BUG-209 配套：事务内遇到死锁不该打 ERROR。
+        //  死锁重试在 TransactionTask::Execute / DirectCommitTransaction 里（最多重试 1 分钟），
+        //  而这里在重试之前就把 ERROR 落进 Errors.log，导致「重试成功、日志却脏」。
+        //  关机时并发保存角色/邮件必然出现几十次这种情况（实测 WorkerThreads=8 有 39 条、
+        //  改成 4 仍有 33 条），属正常并发现象，不是数据错误。
+        //  事务内：降为 DEBUG，真正失败由外层重试耗尽后报 ERROR；非事务：保持原来的 ERROR。
+        if (lErrno == ER_LOCK_DEADLOCK && m_inTransaction)
+            LOG_DEBUG("sql.sql", "SQL(p): {}\n [DBG]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        else
+            LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        //End By leewheel
 
         if (_HandleMySQLErrno(lErrno, mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled successfully (i.e. reconnection)
             return Execute(stmt);       // Try again
@@ -299,7 +309,12 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
     if (mysql_stmt_execute(msql_STMT))
     {
         uint32 lErrno = mysql_errno(m_Mysql);
-        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        //By leewheel 20261210 BUG-209 配套：同上一处说明 —— 事务内死锁降为 DEBUG，避免污染 Errors.log。
+        if (lErrno == ER_LOCK_DEADLOCK && m_inTransaction)
+            LOG_DEBUG("sql.sql", "SQL(p): {}\n [DBG]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        else
+            LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        //End By leewheel
 
         if (_HandleMySQLErrno(lErrno, mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled successfully (i.e. reconnection)
             return Execute(stmt);       // Try again
