@@ -10,6 +10,19 @@
 
 namespace
 {
+//By leewheel 20261210
+// 「巫猎·木桩」家族判定用的族系掩码。
+// 客户端 Spell.dbc 里 680537 与 681347-681352 这七个法术的 SpellFamilyFlags 实测是
+// [0]=0 / [1]=0 / [2]=1024，而这里原先写的是 flag96(8, 0, 1024)（即 [0]=8），与实际数据不符，
+// 于是 IsStakeInfo 恒为 false，连带三处失效：
+//   1) 加载期七个法术的 Validate() 全部失败，Errors.log 逐条报
+//      "_SpellScript::_Validate: Spell `xxxxx` did not pass Validate() function of script
+//       `spell_ascension_witch_hunter_stake` - script will not be added to the spell"；
+//   2) 脚本因此没挂上，CheckHealth（目标 35% 血以下才可施放）整条失效；
+//   3) ApplyAscensionWitchHunterStakeContracts 同样走 IsStakeInfo，也一起不生效。
+// 按 DBC 实测值改正后，判定与真实数据对齐，上述三处一并恢复。
+// 用 flag96::IsEqual 而不是常量对象：flag96 的构造函数不是 constexpr，写 constexpr 常量会编译失败。
+
 bool IsStakeInfo(SpellInfo const* spellInfo)
 {
     if (!spellInfo || (spellInfo->Id != 680537 && (spellInfo->Id < 681347 || spellInfo->Id > 681352)))
@@ -21,7 +34,7 @@ bool IsStakeInfo(SpellInfo const* spellInfo)
         legacy.Effect == SPELL_EFFECT_TRIGGER_SPELL && legacy.TriggerSpell == 680548 &&
         legacy.TargetA.GetTarget() == TARGET_UNIT_TARGET_ENEMY && !legacy.TargetB.GetTarget());
     return spellInfo->SpellFamilyName == uint32(CLASS_WITCH_HUNTER) + 6 &&
-        spellInfo->SpellFamilyFlags == flag96(8, 0, 1024) && spellInfo->SchoolMask == SPELL_SCHOOL_MASK_NORMAL &&
+        spellInfo->SpellFamilyFlags.IsEqual(0, 0, 1024) && spellInfo->SchoolMask == SPELL_SCHOOL_MASK_NORMAL &&
         spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MELEE && effect.Effect == SPELL_EFFECT_SCHOOL_DAMAGE &&
         effect.TargetA.GetTarget() == TARGET_UNIT_TARGET_ENEMY && !effect.TargetB.GetTarget() &&
         expectedLegacy && !spellInfo->Effects[EFFECT_2].Effect;
