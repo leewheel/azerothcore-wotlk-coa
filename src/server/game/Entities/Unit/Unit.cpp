@@ -2729,15 +2729,18 @@ float Unit::GetEffectiveResistChance(Unit const* owner, SpellSchoolMask schoolMa
     return std::min(victimResistance / (victimResistance + resistanceConstant), 0.75f);
 }
 
-static void NotifyCombatLogAbsorb(AuraEffect const* absorbAurEff, Unit const* victim, Unit const* attacker,
-    SpellInfo const* spellInfo, int32 absorbed)
+static void NotifyCombatLogAbsorb(Unit const* victim, ObjectGuid casterGuid, uint32 absorbSpellId,
+    Unit const* attacker, SpellInfo const* spellInfo, uint32 absorbAfter, uint32 absorbBefore)
 {
-    if (absorbed <= 0)
+    if (absorbAfter <= absorbBefore)
         return;
     if (Map* map = victim->FindMap(); map && map->IsCombatLoggingEnabled())
-        sScriptMgr->OnCombatLogAbsorb(map, absorbAurEff->GetCaster(), absorbAurEff->GetCasterGUID(), victim,
-            absorbAurEff->GetId(), uint32(absorbed), attacker,
-            attacker ? attacker->GetGUID() : ObjectGuid::Empty, spellInfo ? spellInfo->Id : 0);
+    {
+        Unit const* caster = !casterGuid ? nullptr
+            : (victim->GetGUID() == casterGuid ? victim : ObjectAccessor::GetUnit(*victim, casterGuid));
+        sScriptMgr->OnCombatLogAbsorb(map, caster, casterGuid, victim, absorbSpellId, absorbAfter - absorbBefore,
+            attacker, attacker ? attacker->GetGUID() : ObjectGuid::Empty, spellInfo ? spellInfo->Id : 0);
+    }
 }
 
 void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
@@ -2875,6 +2878,9 @@ void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
             currentAbsorb = 0;
 
         uint32 tempAbsorb = uint32(currentAbsorb);
+        uint32 const absorbBefore = dmgInfo.GetAbsorb();
+        ObjectGuid const absorbCasterGuid = absorbAurEff->GetCasterGUID();
+        uint32 const absorbSpellId = absorbAurEff->GetId();
 
         bool defaultPrevented = false;
 
@@ -2882,7 +2888,11 @@ void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
         currentAbsorb = tempAbsorb;
 
         if (defaultPrevented)
+        {
+            NotifyCombatLogAbsorb(victim, absorbCasterGuid, absorbSpellId, attacker, spellInfo,
+                dmgInfo.GetAbsorb(), absorbBefore);
             continue;
+        }
 
         // absorb must be smaller than the damage itself
         currentAbsorb = RoundToInterval(currentAbsorb, 0, int32(dmgInfo.GetDamage()));
@@ -2891,7 +2901,8 @@ void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
         AddPct(currentAbsorb, -auraAbsorbMod);
 
         dmgInfo.AbsorbDamage(currentAbsorb);
-        NotifyCombatLogAbsorb(absorbAurEff, victim, attacker, spellInfo, currentAbsorb);
+        NotifyCombatLogAbsorb(victim, absorbCasterGuid, absorbSpellId, attacker, spellInfo,
+            dmgInfo.GetAbsorb(), absorbBefore);
 
         tempAbsorb = currentAbsorb;
         absorbAurEff->GetBase()->CallScriptEffectAfterAbsorbHandlers(absorbAurEff, aurApp, dmgInfo, tempAbsorb);
@@ -2927,6 +2938,9 @@ void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
             currentAbsorb = 0;
 
         uint32 tempAbsorb = currentAbsorb;
+        uint32 const absorbBefore = dmgInfo.GetAbsorb();
+        ObjectGuid const absorbCasterGuid = absorbAurEff->GetCasterGUID();
+        uint32 const absorbSpellId = absorbAurEff->GetId();
 
         bool defaultPrevented = false;
 
@@ -2934,7 +2948,11 @@ void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
         currentAbsorb = tempAbsorb;
 
         if (defaultPrevented)
+        {
+            NotifyCombatLogAbsorb(victim, absorbCasterGuid, absorbSpellId, attacker, spellInfo,
+                dmgInfo.GetAbsorb(), absorbBefore);
             continue;
+        }
 
         // absorb must be smaller than the damage itself
         currentAbsorb = RoundToInterval(currentAbsorb, 0, int32(dmgInfo.GetDamage()));
@@ -2954,7 +2972,8 @@ void Unit::CalcAbsorbResist(DamageInfo& dmgInfo, bool Splited)
         currentAbsorb = currentAbsorb ? int32(float(currentAbsorb) * (float(manaTaken) / float(manaReduction))) : 0;
 
         dmgInfo.AbsorbDamage(currentAbsorb);
-        NotifyCombatLogAbsorb(absorbAurEff, victim, attacker, spellInfo, currentAbsorb);
+        NotifyCombatLogAbsorb(victim, absorbCasterGuid, absorbSpellId, attacker, spellInfo,
+            dmgInfo.GetAbsorb(), absorbBefore);
 
         tempAbsorb = currentAbsorb;
         absorbAurEff->GetBase()->CallScriptEffectAfterManaShieldHandlers(absorbAurEff, aurApp, dmgInfo, tempAbsorb);
