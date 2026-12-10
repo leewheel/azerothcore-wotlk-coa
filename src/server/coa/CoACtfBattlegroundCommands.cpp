@@ -1,3 +1,4 @@
+#include "BattlegroundSeasonData.h"
 #include "Chat.h"
 #include "ChatCommand.h"
 #include "CommandScript.h"
@@ -79,7 +80,7 @@ namespace
         bool OnPlayerCanJoinInBattlegroundQueue(Player*, ObjectGuid, BattlegroundTypeId bgTypeId, uint8,
             GroupJoinBattlegroundResult& err) override
         {
-            if (!Ctf::Find(bgTypeId) || Ctf::IsEnabled(bgTypeId))
+            if (!BattlegroundSeason::IsSeasonalRow(bgTypeId) && (!Ctf::Find(bgTypeId) || Ctf::IsEnabled(bgTypeId)))
                 return true;
 
             err = ERR_BATTLEGROUND_NONE;
