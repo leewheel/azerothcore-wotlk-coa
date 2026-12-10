@@ -41,9 +41,11 @@ namespace
 
         static bool HandleList(ChatHandler* handler)
         {
+            //By leewheel 2026年12月10日 GM 命令输出改中文
             for (Ctf::MapData const* data : Ctf::All())
-                handler->PSendSysMessage("CTF battleground {} (map {}): {}{}", uint32(data->TypeId), data->MapId,
-                    data->Enabled ? "enabled" : "disabled", data->InRandom ? ", in Random" : "");
+                handler->PSendSysMessage("夺旗战场 {}（地图 {}）：{}{}", uint32(data->TypeId), data->MapId,
+                    data->Enabled ? "已启用" : "已停用", data->InRandom ? "，已加入随机战场" : "");
+            //End By leewheel
             return true;
         }
 
@@ -53,13 +55,17 @@ namespace
             BattlegroundTypeId const typeId = BattlegroundTypeId(battlemasterListId);
             if (!Ctf::Find(typeId))
             {
-                handler->SendErrorMessage("{} is not a loaded CTF battleground.", battlemasterListId);
+                //By leewheel 2026年12月10日 GM 命令输出改中文
+                handler->SendErrorMessage("{} 不是已加载的夺旗战场。", battlemasterListId);
+                //End By leewheel
                 return false;
             }
 
             Ctf::SetEnabled(typeId, enabled);
-            handler->PSendSysMessage("CTF battleground {} is now {}.", battlemasterListId,
-                enabled ? "enabled" : "disabled");
+            //By leewheel 2026年12月10日 GM 命令输出改中文
+            handler->PSendSysMessage("夺旗战场 {} 现已{}。", battlemasterListId,
+                enabled ? "启用" : "停用");
+            //End By leewheel
             return true;
         }
     };
