@@ -309,6 +309,32 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
     if (mysql_stmt_execute(msql_STMT))
     {
         uint32 lErrno = mysql_errno(m_Mysql);
+
+        //By leewheel 20261211 BUG-211 非事务单语句撞死锁必须就地重试：
+        //  1213 是 InnoDB 并发竞争的常规现象（500 个机器人批量下线时 characters 表并发 update 必然撞上），
+        //  autocommit 下单语句被回滚后重新执行是安全的；若不重试，characters.online 会残留 1（幽灵在线），
+        //  玩家下次登录可能被判「已在线」而卡在登录。事务内的重试由 TransactionTask::Execute 负责，这里只补非事务。
+        if (lErrno == ER_LOCK_DEADLOCK && !m_inTransaction)
+        {
+            for (uint8 attempt = 1; attempt <= 5 && lErrno == ER_LOCK_DEADLOCK; ++attempt)
+            {
+                mysql_stmt_reset(msql_STMT);   // 清服务端执行状态与错误标记；prepare 状态与客户端绑定不受影响
+                m_mStmt->ClearParameters();    // 上一次的绑定 buffer 已被驱动取走，重新绑定同一组参数
+                m_mStmt->BindParameters(stmt);
+                if (!mysql_stmt_execute(msql_STMT))
+                {
+                    LOG_DEBUG("sql.sql", "SQL(p): {}\n [DBG]: non-transactional statement hit deadlock, retry {} succeeded",
+                              m_mStmt->getQueryString(), uint32(attempt));
+                    LOG_DEBUG("sql.sql", "[{} ms] SQL(p): {}", getMSTimeDiff(_s, getMSTime()), m_mStmt->getQueryString());
+                    m_mStmt->ClearParameters();
+                    return true;
+                }
+                lErrno = mysql_errno(m_Mysql);
+            }
+            // 重试用尽仍是死锁：落到下面原有错误路径，该报的 ERROR 照报，不掩盖真实失败
+        }
+        //End By leewheel
+
         //By leewheel 20261210 BUG-209 配套：同上一处说明 —— 事务内死锁降为 DEBUG，避免污染 Errors.log。
         if (lErrno == ER_LOCK_DEADLOCK && m_inTransaction)
             LOG_DEBUG("sql.sql", "SQL(p): {}\n [DBG]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
