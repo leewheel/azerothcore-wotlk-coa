@@ -81,16 +81,18 @@ namespace
             std::vector<BattlegroundSeason::Season> const seasons = BattlegroundSeason::All();
             if (seasons.empty())
             {
-                handler->SendSysMessage("No battleground seasons are loaded.");
+                handler->SendSysMessage("没有已加载的战场赛季。");
                 return true;
             }
 
+            //By leewheel 20261211 战场赛季 GM 命令输出中文化（玩家可见的战场名取自模板，已中文）
             for (BattlegroundSeason::Season const& season : seasons)
-                handler->PSendSysMessage("{} ({}) -> {} ({}): {}, game event {} {}, Random all year: {}.",
+                handler->PSendSysMessage("{} ({}) -> {} ({})：{}，游戏事件 {} {}，全年随机：{}。",
                     TypeName(season.ReplacesTypeId), uint32(season.ReplacesTypeId), TypeName(season.TypeId),
-                    uint32(season.TypeId), season.Enabled ? "on" : "off", season.GameEventId,
-                    sGameEventMgr->IsActiveEvent(season.GameEventId) ? "running" : "not running",
-                    season.InRandom ? "on" : "off");
+                    uint32(season.TypeId), season.Enabled ? "开" : "关", season.GameEventId,
+                    sGameEventMgr->IsActiveEvent(season.GameEventId) ? "进行中" : "未进行",
+                    season.InRandom ? "开" : "关");
+            //End By leewheel
 
             return true;
         }
@@ -101,7 +103,7 @@ namespace
             std::vector<BattlegroundSeason::Season> const seasons = Matching(which);
             if (seasons.empty())
             {
-                handler->SendErrorMessage("Unknown battleground season '{}'. Use ab, wsg, all or a season type id.",
+                handler->SendErrorMessage("未知的战场赛季「{}」。可用 ab、wsg、all 或赛季类型编号。",
                     which);
                 return false;
             }
@@ -111,9 +113,11 @@ namespace
                 BattlegroundSeason::SetEnabled(season.TypeId, enabled);
                 WorldDatabase.DirectExecute("UPDATE `coa_battleground_season` SET `Enabled` = {} WHERE `TypeId` = {}",
                     enabled ? 1 : 0, uint32(season.TypeId));
-                handler->PSendSysMessage("{} queues start {} from the next game while game event {} runs.",
-                    TypeName(season.ReplacesTypeId), enabled ? TypeName(season.TypeId) : "the normal map",
+                //By leewheel 20261211 命令回执中文化
+                handler->PSendSysMessage("{} 队列将在下一局开始 {}，游戏事件 {} 进行期间生效。",
+                    TypeName(season.ReplacesTypeId), enabled ? TypeName(season.TypeId) : "普通地图",
                     season.GameEventId);
+                //End By leewheel
             }
 
             return true;
@@ -124,7 +128,7 @@ namespace
             std::vector<BattlegroundSeason::Season> const seasons = Matching(which);
             if (seasons.empty())
             {
-                handler->SendErrorMessage("Unknown battleground season '{}'. Use ab, wsg, all or a season type id.",
+                handler->SendErrorMessage("未知的战场赛季「{}」。可用 ab、wsg、all 或赛季类型编号。",
                     which);
                 return false;
             }
@@ -134,11 +138,13 @@ namespace
                 BattlegroundSeason::SetInRandom(season.TypeId, inRandom);
                 WorldDatabase.DirectExecute("UPDATE `coa_battleground_season` SET `InRandom` = {} WHERE `TypeId` = {}",
                     inRandom ? 1 : 0, uint32(season.TypeId));
+                //By leewheel 20261211 随机池回执中文化
                 if (inRandom)
-                    handler->PSendSysMessage("Random Battleground also picks {} all year.", TypeName(season.TypeId));
+                    handler->PSendSysMessage("随机战场全年也会抽到 {}。", TypeName(season.TypeId));
                 else
-                    handler->PSendSysMessage("Random Battleground picks {} only while game event {} runs.",
-                        TypeName(season.TypeId), season.GameEventId);
+                    handler->PSendSysMessage("随机战场只在游戏事件 {} 进行期间抽到 {}。",
+                        season.GameEventId, TypeName(season.TypeId));
+                //End By leewheel
             }
 
             return true;
