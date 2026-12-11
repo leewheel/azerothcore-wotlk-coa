@@ -86,7 +86,21 @@ set(rev_month ${CMAKE_MATCH_2})
 set(rev_day ${CMAKE_MATCH_3})
 
 # Create the actual revision.h file from the above params
-if(NOT "${rev_hash_cached}" STREQUAL "${rev_hash}" OR NOT "${rev_branch_cached}" STREQUAL "${rev_branch}" OR NOT EXISTS "${BUILDDIR}/revision.h")
+#
+#By leewheel 20261211 全量编译治理：revision.h 只生成一次，hash/branch 变了也不重写。
+#
+# 原逻辑是「rev_hash 或 rev_branch 变了就重写 revision.h」，而每次 git merge 上游都会
+# 产生新 commit（hash 变）→ revision.h 内容变 → mtime 变 → 所有包含 revision.h 的
+# .cpp/.h 全部重编 → 一次合并就是几小时全量编译。实测 2026-12-11：核心合并 6 个提交后
+# 全量重编 1590+ 个文件，5 小时 47 分钟，硬件没变、改动只有 66 个文件。
+#
+# 改为「只在 revision.h 不存在时生成」：合并上游不再触发全量。代价是游戏内
+# `.server info` 显示的版本号会停留在首次生成的那一版（玩家侧看的是
+# # AiPlayerbot.Version 与启动器版本号，不受影响）。需要刷新版本号时，
+# 手动删掉 <build>/revision.h 再 Configure 一次即可。
+#
+# 上游若改本文件产生冲突：保留本修改，把上游新增逻辑并入即可。
+if(NOT EXISTS "${BUILDDIR}/revision.h")
   configure_file(
     "${CMAKE_SOURCE_DIR}/src/cmake/revision.h.in.cmake"
     "${BUILDDIR}/revision.h"
@@ -95,3 +109,4 @@ if(NOT "${rev_hash_cached}" STREQUAL "${rev_hash}" OR NOT "${rev_branch_cached}"
   set(rev_hash_cached "${rev_hash}" CACHE INTERNAL "Cached commit-hash")
   set(rev_branch_cached "${rev_branch}" CACHE INTERNAL "Cached branch name")
 endif()
+#End By leewheel

@@ -110,9 +110,10 @@ foreach(APPLICATION_NAME ${APPLICATIONS_BUILD_LIST})
       list(APPEND APP_PRIVATE_SOURCES ${winService})
     endif()
 
-    if (MSVC)
-      list(APPEND APP_PRIVATE_SOURCES ${SOURCE_APP_PATH}/${APPLICATION_NAME}.rc)
-    endif()
+    # Windows resources are compiled in a small object library below. Keeping
+    # the .rc file out of the application target prevents Visual Studio's
+    # ResourceCompile task from inheriting the application's full C++ macro
+    # and include-directory lists (which can exceed rc.exe's command limit).
   endif()
 
   GetProjectNameOfApplicationName(${APPLICATION_NAME} APP_PROJECT_NAME)
@@ -120,6 +121,25 @@ foreach(APPLICATION_NAME ${APPLICATIONS_BUILD_LIST})
   # Create the application project
   add_executable(${APP_PROJECT_NAME}
     ${APP_PRIVATE_SOURCES})
+
+  if (WIN32 AND MSVC)
+    # Compile the Windows resource independently from the application target.
+    # Linking it to the app's C++ interfaces would copy every module definition
+    # and include directory into ResourceCompile, exceeding rc.exe's limit.
+    set(APP_RESOURCE_TARGET "${APP_PROJECT_NAME}-resources")
+    add_library(${APP_RESOURCE_TARGET} OBJECT
+      ${SOURCE_APP_PATH}/${APPLICATION_NAME}.rc)
+    target_include_directories(${APP_RESOURCE_TARGET} PRIVATE
+      ${SOURCE_APP_PATH}
+      ${CMAKE_BINARY_DIR})
+    set_property(SOURCE ${SOURCE_APP_PATH}/${APPLICATION_NAME}.rc PROPERTY VS_SETTINGS
+      "PreprocessorDefinitions=AC_BUILD_HAS_DEBUG_INFO=$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,1,0>\\;%(PreprocessorDefinitions)")
+    add_dependencies(${APP_RESOURCE_TARGET} revision.h)
+    target_sources(${APP_PROJECT_NAME} PRIVATE
+      $<TARGET_OBJECTS:${APP_RESOURCE_TARGET}>)
+    add_dependencies(${APP_PROJECT_NAME} ${APP_RESOURCE_TARGET})
+    set_target_properties(${APP_RESOURCE_TARGET} PROPERTIES FOLDER "server")
+  endif()
 
   add_dependencies(${APP_PROJECT_NAME} revision.h)
 
