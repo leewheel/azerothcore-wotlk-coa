@@ -39,6 +39,7 @@
 #include "CoADungeonSpellDamage.h"
 #include "CoADungeonTuning.h"
 #include "CoAEconomyLog.h"
+#include "CoAFishingEvents.h"
 #include "CoAPtrCharacterCopy.h"
 #include "Config.h"
 #include "Creature.h"
@@ -147,6 +148,21 @@ using CoAGameplay::LaneActivity;
 using CoAGameplay::StepRequest;
 
 std::set<ObjectGuid> NoRegenerationActors;
+
+using FishingPoolSpawn = std::tuple<uint32, uint32, ObjectGuid>;
+thread_local std::vector<FishingPoolSpawn>* CapturedFishingPools = nullptr;
+
+class ScopedFishingPoolCapture
+{
+public:
+    explicit ScopedFishingPoolCapture(std::vector<FishingPoolSpawn>& pools)
+        : _previous(std::exchange(CapturedFishingPools, &pools)) { }
+
+    ~ScopedFishingPoolCapture() { CapturedFishingPools = _previous; }
+
+private:
+    std::vector<FishingPoolSpawn>* _previous;
+};
 
 class CoAGameplayTestRegeneration final : public PlayerScript
 {
@@ -3286,6 +3302,11 @@ public:
         }
         std::set<ProcCounter::Owner> units;
         RemoveFixtureDescendants(units);
+        for (auto const& [mapId, instanceId, guid] : _fishingPools)
+            if (Map* map = sMapMgr->FindMap(mapId, instanceId))
+                if (GameObject* pool = map->GetGameObject(guid))
+                    pool->Delete();
+        _fishingPools.clear();
         for (auto const& [id, target] : _targets)
         {
             if (!target.bound)
@@ -5490,6 +5511,10 @@ private:
         }
         if (metric == "loot_received")
             return _actors.at(step.get<std::string>("actor")).lootReceived;
+        if (metric == "loot_source_entry")
+            return player->GetLootGUID().GetEntry();
+        if (metric == "fishing_event_armed")
+            return CoAFishingEvents::IsArmed(player->GetGUID());
         if (metric == "voidportal_group")
             return double(Ascension::VoidPortal::ActiveGroupForTest());
         if (metric == "spawn_display")
@@ -5739,10 +5764,11 @@ private:
             }
             return 100.0 * hits / rolls;
         }
-        if (metric == "gameobject_loot_item_rate")
+        if (metric == "gameobject_loot_item_rate" || metric == "gameobject_loot_visible_item_rate")
         {
             uint32 const lootId = step.get<uint32>("entry");
             uint32 const wanted = step.get<uint32>("item");
+            bool const visibleOnly = metric == "gameobject_loot_visible_item_rate";
             Require(LootTemplates_Gameobject.HaveLootFor(lootId), "Unknown gameobject loot template");
             uint32 constexpr rolls = 10000;
             uint32 hits = 0;
@@ -5750,9 +5776,11 @@ private:
             {
                 Loot loot;
                 loot.FillLoot(lootId, LootTemplates_Gameobject, player, true, true);
-                hits += std::any_of(loot.items.begin(), loot.items.end(), [wanted](LootItem const& item)
+                hits += std::any_of(loot.items.begin(), loot.items.end(),
+                    [wanted, visibleOnly, player](LootItem const& item)
                 {
-                    return item.itemid == wanted;
+                    return item.itemid == wanted &&
+                        (!visibleOnly || item.AllowedForPlayer(player, ObjectGuid::Empty));
                 });
             }
             return 100.0 * hits / rolls;
@@ -5996,7 +6024,7 @@ private:
             }
             return offered;
         }
-        if (metric == "loot_count" || metric == "loot_entry" || metric == "loot_gold" ||
+        if (metric == "loot_count" || metric == "loot_entry" || metric == "loot_gold" || metric == "loot_unlooted_count" ||
             metric == "loot_required_level" || metric == "loot_item_level" || metric == "loot_base_entry" ||
             metric == "loot_item_armor" || metric == "loot_gear_item_level")
         {
@@ -6021,6 +6049,8 @@ private:
                 return 0;
             if (metric == "loot_gold")
                 return window->gold;
+            if (metric == "loot_unlooted_count")
+                return window->unlootedCount;
             uint32 count = 0;
             auto const wanted = step.get_optional<uint32>("item");
             for (LootItem const& item : window->items)
@@ -8952,6 +8982,29 @@ private:
         return false;
     }
 
+    static void AddFixtureItem(std::string const& action, Player* player, Tree const& step)
+    {
+        uint32 const entry = step.get<uint32>("item");
+        uint32 const count = step.get<uint32>("count", 1);
+        if (action == "add_item")
+        {
+            Require(player->AddItem(entry, count), "Item grant failed");
+            return;
+        }
+        ItemTemplate const* itemTemplate = sObjectMgr->GetItemTemplate(entry);
+        Require(itemTemplate != nullptr, Acore::StringFormat("Unknown bank item {}", entry));
+        Require(count > 0 && count <= itemTemplate->GetMaxStackSize(), "Bank item count must fit in one stack");
+        Item* item = Item::CreateItem(entry, count, player);
+        Require(item != nullptr, "Bank item creation failed");
+        ItemPosCountVec dest;
+        if (player->CanBankItem(NULL_BAG, NULL_SLOT, dest, item, false) != EQUIP_ERR_OK)
+        {
+            delete item;
+            Require(false, "The bank has no room for the item");
+        }
+        player->BankItem(dest, item, true);
+    }
+
     void RunPersonalBankStep(std::string const& action, Player* player, Tree const& step, Tree& record)
     {
         if (action == "personal_bank_store_money")
@@ -9022,6 +9075,33 @@ private:
             sScriptMgr->CanPacketReceive(player->GetSession(), packet);
         }
         record.put("result", "submitted; verify the answer with assertions");
+    }
+
+    void RunSummonGameObjectStep(std::string const& action, Player* player, Tree const& step, Tree& record)
+    {
+        if (action == "summon_gameobject")
+        {
+            uint32 const entry = step.get<uint32>("entry");
+            Require(OwnedGameObjects(player, entry).empty(), "The player already owns this gameobject");
+            float const distance = step.get<float>("distance", 2.0f);
+            float const angle = player->GetOrientation();
+            GameObject* object = player->SummonGameObject(entry, player->GetPositionX() + distance * std::cos(angle),
+                player->GetPositionY() + distance * std::sin(angle), player->GetPositionZ(), angle, 0.0f, 0.0f, 0.0f,
+                0.0f, step.get<uint32>("duration_s", 300));
+            Require(object != nullptr, "Gameobject summon failed");
+            return;
+        }
+        uint32 constexpr FishingBobber = 35591;
+        Require(OwnedGameObjects(player, FishingBobber).empty(), "The player already owns a fishing bobber");
+        float const distance = step.get<float>("distance", 3.0f);
+        float const angle = player->GetOrientation();
+        GameObject* bobber = player->SummonGameObject(FishingBobber,
+            player->GetPositionX() + distance * std::cos(angle), player->GetPositionY() + distance * std::sin(angle),
+            player->GetPositionZ(), angle, 0.0f, 0.0f, 0.0f, 0.0f, 30);
+        Require(bobber != nullptr && bobber->GetGoType() == GAMEOBJECT_TYPE_FISHINGNODE,
+            "Fishing bobber summon failed");
+        bobber->SetLootState(GO_READY);
+        record.put("result", "bobber ready; use_gameobject 35591 runs the catch");
     }
 
     void RunPlacementAudit(Tree const& step, Tree& record)
@@ -10521,20 +10601,12 @@ private:
             Require(objects.size() == 1, "Gameobject use needs exactly one owned object");
             WorldPacket packet(CMSG_GAMEOBJ_USE, 8);
             packet << objects.front()->GetGUID();
+            ScopedFishingPoolCapture capture(_fishingPools);
             player->GetSession()->HandleGameObjectUseOpcode(packet);
             record.put("result", "submitted; verify effects with assertions");
         }
-        else if (action == "summon_gameobject")
-        {
-            uint32 const entry = step.get<uint32>("entry");
-            Require(OwnedGameObjects(player, entry).empty(), "The player already owns this gameobject");
-            float const distance = step.get<float>("distance", 2.0f);
-            float const angle = player->GetOrientation();
-            GameObject* object = player->SummonGameObject(entry, player->GetPositionX() + distance * std::cos(angle),
-                player->GetPositionY() + distance * std::sin(angle), player->GetPositionZ(), angle, 0.0f, 0.0f, 0.0f,
-                0.0f, step.get<uint32>("duration_s", 300));
-            Require(object != nullptr, "Gameobject summon failed");
-        }
+        else if (action == "summon_gameobject" || action == "hook_fish")
+            RunSummonGameObjectStep(action, player, step, record);
         else if (action == "loot_gameobject")
         {
             std::list<GameObject*> objects = OwnedGameObjects(player, step.get<uint32>("entry"));
@@ -10543,8 +10615,8 @@ private:
             player->SendLoot(objects.front()->GetGUID(), LOOT_SKINNING);
             Require(player->GetLootGUID() == objects.front()->GetGUID(), "The chest did not open its loot");
         }
-        else if (action == "add_item")
-            Require(player->AddItem(step.get<uint32>("item"), step.get<uint32>("count", 1)), "Item grant failed");
+        else if (action == "add_item" || action == "add_bank_item")
+            AddFixtureItem(action, player, step);
         else if (action == "set_item_random_property")
         {
             Item* item = player->GetItemByEntry(step.get<uint32>("item"));
@@ -11008,6 +11080,7 @@ private:
         _relogSave.reset();
     }
 
+    std::vector<FishingPoolSpawn> _fishingPools;
     bool _relogging = false;
     std::optional<TransactionCallback> _relogSave;
     bool _targetsCreated = false;
@@ -11909,6 +11982,12 @@ public:
                 ObjectGuid::Empty, 0, 0, uint32(newState) });
     }
 };
+}
+
+void CoAFishingEvents::TrackPoolForGameplayTest(GameObject const& pool)
+{
+    if (CapturedFishingPools)
+        CapturedFishingPools->emplace_back(pool.GetMapId(), pool.GetInstanceId(), pool.GetGUID());
 }
 
 void AddCoAGameplayTestScripts()
