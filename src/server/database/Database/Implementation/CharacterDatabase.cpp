@@ -850,10 +850,20 @@ void CharacterDatabaseConnection::DoPrepareStatements()
     PrepareStatement(CHAR_DEL_PET_AURAS, "DELETE FROM pet_aura WHERE guid = ?", CONNECTION_ASYNC);
     PrepareStatement(CHAR_DEL_PET_SPELLS, "DELETE FROM pet_spell WHERE guid = ?", CONNECTION_ASYNC);
     PrepareStatement(CHAR_DEL_PET_SPELL_COOLDOWNS, "DELETE FROM pet_spell_cooldown WHERE guid = ?", CONNECTION_ASYNC);
-    PrepareStatement(CHAR_INS_PET_SPELL_COOLDOWN, "INSERT INTO pet_spell_cooldown (guid, spell, category, time) VALUES (?, ?, ?, ?)", CONNECTION_ASYNC);
-    PrepareStatement(CHAR_INS_PET_SPELL, "INSERT INTO pet_spell (guid, spell, active) VALUES (?, ?, ?)", CONNECTION_ASYNC);
+    //By leewheel 20261212 原因同 CHAR_INS_PET_SPELL：并发保存同一宠物时 (guid, spell) 会撞主键。
+    PrepareStatement(CHAR_INS_PET_SPELL_COOLDOWN, "INSERT INTO pet_spell_cooldown (guid, spell, category, time) VALUES (?, ?, ?, ?) "
+                                                  "ON DUPLICATE KEY UPDATE category = VALUES(category), time = VALUES(time)", CONNECTION_ASYNC);
+    //By leewheel 20261212 同一只宠物被并发保存时（机器人批量登出），两个事务都先 DELETE 再 INSERT，
+    //  后一个事务的 DELETE 发生在先一个提交之前，INSERT 就会撞 (guid, spell) 主键报 1062。
+    //  改成 ON DUPLICATE KEY UPDATE 兜底：结果仍以最后一次写入为准，不再把并发当成错误写进 Errors.log。
+    PrepareStatement(CHAR_INS_PET_SPELL, "INSERT INTO pet_spell (guid, spell, active) VALUES (?, ?, ?) "
+                                         "ON DUPLICATE KEY UPDATE active = VALUES(active)", CONNECTION_ASYNC);
+    //By leewheel 20261212 原因同 CHAR_INS_PET_SPELL：并发保存同一宠物时 (guid, casterGuid, spell, effectMask) 会撞主键。
     PrepareStatement(CHAR_INS_PET_AURA, "INSERT INTO pet_aura (guid, casterGuid, spell, effectMask, recalculateMask, stackCount, amount0, amount1, amount2, "
-                     "base_amount0, base_amount1, base_amount2, maxDuration, remainTime, remainCharges) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", CONNECTION_ASYNC);
+                     "base_amount0, base_amount1, base_amount2, maxDuration, remainTime, remainCharges) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                     "ON DUPLICATE KEY UPDATE stackCount = VALUES(stackCount), amount0 = VALUES(amount0), amount1 = VALUES(amount1), "
+                     "amount2 = VALUES(amount2), base_amount0 = VALUES(base_amount0), base_amount1 = VALUES(base_amount1), "
+                     "base_amount2 = VALUES(base_amount2), remainTime = VALUES(remainTime), remainCharges = VALUES(remainCharges)", CONNECTION_ASYNC);
     PrepareStatement(CHAR_SEL_CHAR_PETS, "SELECT id, entry, modelid, level, exp, Reactstate, slot, name, renamed, curhealth, curmana, curhappiness, abdata, savetime, CreatedBySpell, PetType FROM character_pet WHERE owner = ?", CONNECTION_ASYNC);
     PrepareStatement(CHAR_DEL_CHAR_PET_BY_OWNER, "DELETE FROM character_pet WHERE owner = ?", CONNECTION_ASYNC);
     PrepareStatement(CHAR_UPD_CHAR_PET_NAME, "UPDATE character_pet SET name = ?, renamed = 1 WHERE owner = ? AND id = ?", CONNECTION_ASYNC);

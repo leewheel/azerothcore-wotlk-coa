@@ -29,6 +29,7 @@
 #include "LocalLevelScaling.h"
 #include "Log.h"
 #include "MountDisplayFallback.h"
+#include "MountAppearanceOverride.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Opcodes.h"
@@ -3638,6 +3639,15 @@ void AuraEffect::HandleAuraMounted(AuraApplication const* aurApp, uint8 mode, bo
         }
         else
             displayId = MountDisplayFallback::For(creatureEntry);
+
+        //By leewheel 20261212 坐骑幻化：玩家在幻化收藏里选中了坐骑外观时，召唤出来的坐骑用选中的模型。
+        // 只在普通坐骑上生效 —— 载具类坐骑（vehicleId 非 0）换模型会连座位与附属件一起错位，必须放过。
+        if (!vehicleId && displayId)
+            if (Player* mountPlayer = target->ToPlayer())
+                if (uint32 const vanityDisplay = MountAppearanceOverride::For(mountPlayer))
+                    displayId = vanityDisplay;
+        //End By leewheel
+
         target->Mount(displayId, vehicleId, GetMiscValue());
     }
     else

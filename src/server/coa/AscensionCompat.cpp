@@ -50,6 +50,7 @@
 #include "AscensionRunemasterEchoes.h"
 #include "AscensionCollectionModelData.h"
 #include "MountDisplayFallback.h"
+#include "MountAppearanceOverride.h"
 #include "AscensionWitchHunterCompletion.h"
 #include "AscensionAmmunitionData.h"
 #include "AscensionAverageItemLevel.h"
@@ -133,6 +134,9 @@
 #include "ScriptedGossip.h"
 #include "Spell.h"
 #include "SpellAuras.h"
+//By leewheel 20261212 坐骑幻化要读光环的 MiscValue（坐骑生物条目），需要 AuraEffect 的完整定义
+#include "SpellAuraEffects.h"
+//End By leewheel
 #include "SpellMgr.h"
 #include "SpellScript.h"
 #include "StringConvert.h"
@@ -462,6 +466,9 @@ constexpr uint32 ITEM_SET_ROSETHORN_RITES_OF_THE_HEXFLAME_COVEN = 61212;
 constexpr uint32 APPEARANCE_CATEGORY_SHADOWHOUND = 68;
 constexpr uint32 APPEARANCE_CATEGORY_NECROMANCER_LICH_FORM = 67;
 constexpr uint32 APPEARANCE_CATEGORY_AQUATIC_FORM = 20;
+//By leewheel 20261212 坐骑幻化所在分类（AppearanceCategories.dbc 里 APPEARANCE_TYPE_MOUNT 那一行）
+constexpr uint32 APPEARANCE_CATEGORY_MOUNT = 62;
+//End By leewheel
 constexpr uint32 SPELL_VENOMANCER_SEA_SERPENT_FORM = 803212;
 
 AscensionCollectionModels::Entry const* FindCollectionModel(uint32 creatureId);
@@ -7098,6 +7105,19 @@ private:
 
 class AscensionCollectionService {
 public:
+    //By leewheel 20261212 坐骑幻化：玩家当前选中的坐骑外观对应的显示 ID；0 = 没选/没收集/查不到
+    uint32 ActiveMountDisplay(Player const* player)
+    {
+        auto state = GetState(player);
+        if (!state)
+            return 0;
+        uint32 const appearanceId = state->ActiveAppearances[APPEARANCE_CATEGORY_MOUNT];
+        if (!appearanceId || !state->CollectedAppearances.contains(appearanceId))
+            return 0;
+        auto const appearance = _appearances.find(appearanceId);
+        return appearance == _appearances.end() ? 0 : appearance->second.CreatureDisplay;
+    }
+
     static bool IsCosmeticCategory(uint32 category)
     {
         return category >= 56 && category <= 58;
@@ -9498,6 +9518,9 @@ private:
     RefreshCosmetics(player, *state);
     RefreshVisibleItems(player);
     RefreshIncarnations(player);
+    //By leewheel 20261212 坐骑幻化：应用后如果正骑着坐骑，立刻换成新外观
+    RefreshMountAppearance(player, *state);
+    //End By leewheel
     SendApplyResult(player, "APPLY_APPEARANCES_OK");
     SendActiveAppearances(player, *state);
   }
@@ -10172,6 +10195,56 @@ private:
           slot, player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
   }
 
+    //By leewheel 20261212 坐骑光环本来会算出来的模型（与 SpellAuraEffects 的无载具分支同一套判据），
+    // 取消幻化时用它把坐骑还原成本来的样子。
+    static uint32 BaseMountDisplay(uint32 creatureEntry)
+    {
+        if (!creatureEntry)
+            return 0;
+        if (CreatureTemplate const* creatureInfo = sObjectMgr->GetCreatureTemplate(creatureEntry))
+        {
+            CreatureModel model = *ObjectMgr::ChooseDisplayId(creatureInfo);
+            sObjectMgr->GetCreatureModelRandomGender(&model, creatureInfo);
+            return model.CreatureDisplayID;
+        }
+        return MountDisplayFallback::For(creatureEntry);
+    }
+
+    //By leewheel 20261212 坐骑幻化：已经骑着坐骑时改外观要立刻看到，不用下马再上马。
+    // 载具类坐骑（机械坐骑之类）不参与 —— 换模型会让座位与附属件错位。
+    void RefreshMountAppearance(Player* player, PlayerCollectionState const& state)
+    {
+        if (!player || !player->IsInWorld() || !player->HasAuraType(SPELL_AURA_MOUNTED))
+            return;
+        if (player->GetVehicle())
+            return;
+
+        uint32 display = 0;
+        uint32 const appearanceId = state.ActiveAppearances[APPEARANCE_CATEGORY_MOUNT];
+        if (appearanceId && state.CollectedAppearances.contains(appearanceId))
+        {
+            auto const appearance = _appearances.find(appearanceId);
+            if (appearance != _appearances.end())
+                display = appearance->second.CreatureDisplay;
+        }
+        if (!display)
+        {
+            for (AuraEffect* effect : player->GetAuraEffectsByType(SPELL_AURA_MOUNTED))
+            {
+                if (!effect)
+                    continue;
+                display = BaseMountDisplay(uint32(effect->GetMiscValue()));
+                if (display)
+                    break;
+            }
+        }
+        if (!display)
+            return;
+
+        player->SetUInt32Value(UNIT_FIELD_MOUNTDISPLAYID, display);
+        player->ForceValuesUpdateAtIndex(UNIT_FIELD_MOUNTDISPLAYID);
+    }
+
   bool ExpandItemSetAppearance(
       std::array<uint32, APPEARANCE_CATEGORY_COUNT> &activeAppearances,
       uint32 setAppearanceId) const {
@@ -10270,6 +10343,14 @@ uint32 CollectionMountDisplay(uint32 creatureId)
     AscensionCollectionModels::Entry const* model = FindCollectionModel(creatureId);
     return model && sCreatureDisplayInfoStore.LookupEntry(model->DisplayId) ? model->DisplayId : 0;
 }
+
+//By leewheel 20261212 坐骑幻化：核心召唤坐骑时会问这里「这个玩家要哪个模型」。
+// 收藏里没选（或选的东西已经不在收藏里）就返回 0，坐骑按它自己的模型显示。
+uint32 CollectionMountAppearanceDisplay(Player const* player)
+{
+    return AscensionCollectionService::Instance().ActiveMountDisplay(player);
+}
+//End By leewheel
 
 bool SendCollectionCreatureQueryResponse(WorldSession* session, uint32 creatureId)
 {
@@ -13484,6 +13565,9 @@ bool AscensionClassServiceBridge::SetTalentRank(Player* player, AscensionCompatD
 
 void AddAscensionCompatScripts() {
   MountDisplayFallback::Owner.store(&CollectionMountDisplay, std::memory_order_relaxed);
+  //By leewheel 20261212 坐骑幻化：把「玩家选中的坐骑外观」接到坐骑光环上
+  MountAppearanceOverride::Owner.store(&CollectionMountAppearanceDisplay, std::memory_order_relaxed);
+  //End By leewheel
   Ascension::ClientItemPatches::Instance().Register(ITEM_HEARTWOOD_KEY);
   Ascension::ClientItemPatches::Instance().Register(ITEM_CUIRBOULLI_BOOTS);
   Ascension::ClientItemPatches::Instance().Register(ITEM_RED_RIBBONED_WRAPPING_PAPER);
