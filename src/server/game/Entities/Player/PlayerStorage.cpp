@@ -5871,6 +5871,8 @@ bool Player::isAllowedToLoot(Creature const* creature)
 void Player::_LoadActions(PreparedQueryResult result)
 {
     m_actionButtons.clear();
+    m_deferredActionButtons.clear();
+    m_deferActionButtonFinalization = false;
 
     if (result)
     {
@@ -5883,7 +5885,10 @@ void Player::_LoadActions(PreparedQueryResult result)
 
             uint32 const originalAction = action;
             if (type == ACTION_BUTTON_SPELL)
+            {
                 sScriptMgr->OnPlayerNormalizeActionButtonSpell(this, action, true);
+                action = ResolveActiveActionButtonSpell(action);
+            }
 
             if (ActionButton* ab = addActionButton(button, action, type))
             {
@@ -5891,6 +5896,13 @@ void Player::_LoadActions(PreparedQueryResult result)
                 if (type == ACTION_BUTTON_SPELL)
                     sScriptMgr->OnPlayerNormalizeActionButtonSpell(this, persistenceAction, false);
                 ab->uState = persistenceAction == originalAction ? ACTIONBUTTON_UNCHANGED : ACTIONBUTTON_CHANGED;
+            }
+            else if (isBeingLoaded() && type == ACTION_BUTTON_SPELL && button < MAX_ACTION_BUTTONS &&
+                action < MAX_ACTION_BUTTON_ACTION_VALUE && sSpellMgr->GetSpellInfo(action) && !HasSpell(action))
+            {
+                LOG_DEBUG("entities.player.loading", "Deferring action button {} (spell {}) for player {} ({}) until login grants complete",
+                    button, originalAction, GetName(), GetGUID().GetCounter());
+                m_deferredActionButtons[button] = { originalAction, type };
             }
             else
             {

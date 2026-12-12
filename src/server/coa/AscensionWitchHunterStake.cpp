@@ -22,6 +22,11 @@ namespace
 //   3) ApplyAscensionWitchHunterStakeContracts 同样走 IsStakeInfo，也一起不生效。
 // 按 DBC 实测值改正后，判定与真实数据对齐，上述三处一并恢复。
 // 用 flag96::IsEqual 而不是常量对象：flag96 的构造函数不是 constexpr，写 constexpr 常量会编译失败。
+//End By leewheel
+enum HeartstopperSpells : uint32
+{
+    SPELL_HEARTSTOPPER_WINDOW = 681295
+};
 
 bool IsStakeInfo(SpellInfo const* spellInfo)
 {
@@ -66,9 +71,16 @@ class spell_ascension_witch_hunter_stake : public SpellScript
         return SPELL_FAILED_TARGET_AURASTATE;
     }
 
+    void ConsumeHeartstopper()
+    {
+        if (Unit* caster = GetCaster())
+            caster->RemoveAurasDueToSpell(SPELL_HEARTSTOPPER_WINDOW);
+    }
+
     void Register() override
     {
         OnCheckCast += SpellCheckCastFn(spell_ascension_witch_hunter_stake::CheckHealth);
+        AfterCast += SpellCastFn(spell_ascension_witch_hunter_stake::ConsumeHeartstopper);
     }
 };
 }
@@ -88,7 +100,7 @@ void ApplyAscensionWitchHunterStakeContracts(SpellInfo* spellInfo)
         !spellInfo->SpellFamilyFlags && spellInfo->HasAttribute(SPELL_ATTR0_PASSIVE) &&
         spellInfo->TargetAuraState == AURA_STATE_HEALTHLESS_20_PERCENT &&
         spellInfo->Effects[EFFECT_0].IsAura(SPELL_AURA_PROC_TRIGGER_SPELL) &&
-        spellInfo->Effects[EFFECT_0].TriggerSpell == 681295 &&
+        spellInfo->Effects[EFFECT_0].TriggerSpell == SPELL_HEARTSTOPPER_WINDOW &&
         spellInfo->Effects[EFFECT_0].TargetA.GetTarget() == TARGET_UNIT_CASTER &&
         !spellInfo->Effects[EFFECT_0].TargetB.GetTarget() && !spellInfo->Effects[EFFECT_1].Effect &&
         !spellInfo->Effects[EFFECT_2].Effect)
