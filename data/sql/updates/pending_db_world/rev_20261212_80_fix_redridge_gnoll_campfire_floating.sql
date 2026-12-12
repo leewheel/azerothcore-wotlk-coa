@@ -9,15 +9,17 @@
 --      得到该点地面高度 52.324、坡度 19.2 度，火堆 Z=52.11 比地面低 0.21 码。
 --      也就是说它不是"整体抬高"，而是被倾斜 21 度后，坡下方那一侧底缘翘离地面，
 --      透视上就成了悬空的锥体。
--- 修法：火堆这类道具必须竖直摆放，朝向只保留偏航（yaw）。原朝向 yaw≈95.5 度，
---      取 rotation2=sin(47.75)=0.74027、rotation3=cos(47.75)=0.67242，倾斜分量清零；
+-- 修法：火堆这类道具必须竖直摆放。写成标准「无旋转」单位四元数 (0, 0, 0, 1)：
+--      w 必须正好是 1，四个分量全 0 的话 0²+0²+0²+0²=0 也不是单位四元数，同样会被 log 抓；
+--      不手写 yaw 的 sin/cos，是因为它们截断后 w²+z² 凑不到 1（第一版 0.74027/0.67242 差 1.5e-4
+--      就触发了「invalid rotation quaternion (non-unit)」告警）。
 --      Z 按"竖直 + 平坦底盘落在坡面上"重新落位：52.324 - tan(19.2)*底盘半径(约1.0) ≈ 51.97，取 52.00，
 --      这样坡下方底缘贴合地面、坡上方埋进土里，是原版火堆的正常观感。
--- 幂等：仅当还带着倾斜分量时才更新，重复执行匹配 0 行。
+-- 幂等：只在四个分量还有非零值时才更新，重复执行匹配 0 行。
 -- End By leewheel
 UPDATE `gameobject`
-SET `rotation0` = 0, `rotation1` = 0, `rotation2` = 0.74027, `rotation3` = 0.67242, `position_z` = 52.00
+SET `rotation0` = 0, `rotation1` = 0, `rotation2` = 0, `rotation3` = 1, `position_z` = 52.00
 WHERE `guid` = 32128 AND `id` = 92142 AND `map` = 0
   AND `position_x` BETWEEN -11212.7 AND -11212.5
   AND `position_y` BETWEEN 881.7 AND 881.9
-  AND (ABS(`rotation0`) > 0.001 OR ABS(`rotation1`) > 0.001);
+  AND (ABS(`rotation0`) + ABS(`rotation1`) + ABS(`rotation2`) + ABS(`rotation3` - 1)) > 0.0001;
