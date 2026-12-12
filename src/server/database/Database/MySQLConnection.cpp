@@ -244,8 +244,35 @@ bool MySQLConnection::Execute(std::string_view sql)
         {
             uint32 lErrno = mysql_errno(m_Mysql);
 
+            //By leewheel 20261212 raw SQL 路径也要就地重试死锁：
+            //  预处理语句那条路 12-11 已补了非事务重试，raw 路径漏了，于是死锁一次就报一条 ERROR 出去，
+            //  而且这里根本没有重试动作。启动期模块（playerbots / 阿扎尔集市）用原始 SQL 并发写同一批表时
+            //  InnoDB 1213 是常态，autocommit 下单语句被回滚后重跑是安全的。
+            //  事务内不在这里重试（由 TransactionTask 那层重试），只把日志降级，避免「重试成功、日志却脏」。
+            if (lErrno == ER_LOCK_DEADLOCK && !m_inTransaction)
+            {
+                for (uint8 attempt = 1; attempt <= 5; ++attempt)
+                {
+                    if (!mysql_query(m_Mysql, std::string(sql).c_str()))
+                    {
+                        LOG_DEBUG("sql.sql", "SQL: {}\n [DBG]: raw statement hit deadlock, retry {} succeeded", sql, uint32(attempt));
+                        return true;
+                    }
+                    lErrno = mysql_errno(m_Mysql);
+                    if (lErrno != ER_LOCK_DEADLOCK)
+                        break;
+                }
+            }
+            //End By leewheel
+
             LOG_INFO("sql.sql", "SQL: {}", sql);
-            LOG_ERROR("sql.sql", "[{}] {}", lErrno, mysql_error(m_Mysql));
+
+            //By leewheel 20261210 BUG-209 配套：事务内死锁降为 DEBUG，真正失败由外层重试耗尽后再报
+            if (lErrno == ER_LOCK_DEADLOCK && m_inTransaction)
+                LOG_DEBUG("sql.sql", "[{}] {}", lErrno, mysql_error(m_Mysql));
+            else
+                LOG_ERROR("sql.sql", "[{}] {}", lErrno, mysql_error(m_Mysql));
+            //End By leewheel
 
             if (_HandleMySQLErrno(lErrno, mysql_error(m_Mysql)))  // If it returns true, an error was handled successfully (i.e. reconnection)
                 return Execute(sql);       // Try again
