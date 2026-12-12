@@ -264,6 +264,14 @@ constexpr uint16 SMSG_BANK_PERMISSIONS = 0x0769;
 
 constexpr uint32 MAX_CREATURE_QUERY_BULK_ENTRIES = 50;
 constexpr uint32 MAX_ITEM_QUERY_BULK_ENTRIES = 50;
+//By leewheel 2026年12月12日
+// 客户端一次批量查询可能带上百条（外观/幻化面板一页就要几十上百个物品名）。
+// 旧实现 count>50 就整包当「畸形包」丢掉，玩家那边表现就是名字一直是 Unknown Item。
+// 现在允许整包最多 MAX_BULK_QUERY_REQUEST_ENTRIES 条，入队时按 50 条一片切开，
+// 既不会触发 MAX_EXTENSION_REPLIES_PER_UPDATE 的队头阻塞，也不会再整包丢弃。
+constexpr uint32 MAX_BULK_QUERY_REQUEST_ENTRIES = 512;
+static_assert(MAX_ITEM_QUERY_BULK_ENTRIES <= MAX_BULK_QUERY_REQUEST_ENTRIES);
+//End By leewheel
 constexpr std::size_t MAX_EXTENSION_REPLIES_PER_UPDATE = 150;
 static_assert(MAX_CREATURE_QUERY_BULK_ENTRIES <= MAX_EXTENSION_REPLIES_PER_UPDATE);
 static_assert(MAX_ITEM_QUERY_BULK_ENTRIES <= MAX_EXTENSION_REPLIES_PER_UPDATE);
@@ -391,6 +399,34 @@ constexpr ExtensionOpcodeIdentity EXTENSION_OPCODES[] = {
         entries.push_back(packet.read<uint32>(sizeof(uint32) + std::size_t(index) * sizeof(uint32)));
     return entries;
 }
+
+//By leewheel 2026年12月12日
+// 把一条批量查询拆成每片不超过 chunkEntries 条的若干条，最多取 maxTotal 条。
+// 拆包而不是丢包：客户端要的是答案，不是被服务端静默拒绝。
+[[nodiscard]] std::vector<WorldPacket> SplitBulkQueryPacket(WorldPacket const& packet, uint32 chunkEntries,
+                                                            uint32 maxTotal)
+{
+    std::vector<WorldPacket> chunks;
+    if (!chunkEntries || packet.size() < sizeof(uint32))
+        return chunks;
+
+    uint32 const count = packet.read<uint32>(0);
+    if (!count || packet.size() != sizeof(uint32) + std::size_t(count) * sizeof(uint32))
+        return chunks;
+
+    uint32 const taken = std::min(count, maxTotal);
+    for (uint32 offset = 0; offset < taken; offset += chunkEntries)
+    {
+        uint32 const size = std::min(chunkEntries, taken - offset);
+        WorldPacket chunk(packet.GetOpcode(), sizeof(uint32) + std::size_t(size) * sizeof(uint32));
+        chunk << size;
+        for (uint32 index = 0; index < size; ++index)
+            chunk << packet.read<uint32>(sizeof(uint32) + std::size_t(offset + index) * sizeof(uint32));
+        chunks.push_back(std::move(chunk));
+    }
+    return chunks;
+}
+//End By leewheel
 
 [[nodiscard]] std::size_t ExpectedReplies(WorldPacket const& packet)
 {
@@ -6060,9 +6096,14 @@ private:
 
   static std::vector<VanityCollectionPatchRow> LoadVanityCollectionPatchRows() {
     std::vector<VanityCollectionPatchRow> rows;
+    //By leewheel 2026年12月12日
+    // 藏品（收藏面板 / 藏品商店）的下发口径改为「以客户端 VanityCollection.dbc 为准，价格表只做覆盖」。
+    // 旧口径要求 DBC 每一行都必须在 coa_client_vanity_collection 里有价格行，否则整行丢掉；
+    // 而本服这张表只有 1 行（57000 Lootbot 3000），结果 10746 条藏品一条都发不出去：
+    // Server.log 里 "0 VanityCollection" + 玩家看到「收藏品收藏」右侧一片空白。
+    // DBC 第 4/5/6 字段本来就是官方价格（捐赠点 / 赛季点 / 集市代币），价格表没覆盖时按原值下发即可。
+    //End By leewheel
     std::map<uint32, VanityPrice> prices = LoadVanityPrices();
-    if (prices.empty())
-      return rows;
 
     // 加载 zhCN 获取途径描述翻译（表缺失/为空时静默回落英文） //By leewheel 2026年10月31日
     struct VanityLocaleText { std::string Description; std::string AdditionalText; };
@@ -6089,30 +6130,37 @@ private:
     for (uint32 index = 0; index < vanity.GetRecordCount(); ++index)
     {
       ClientDBC::Record const record = vanity.GetRecord(index);
-      auto const price = prices.find(record.GetUInt32(1));
-      if (price == prices.end())
+      uint32 const itemId = record.GetUInt32(1);
+      if (!itemId)
         continue;
 
       VanityCollectionPatchRow &row = rows.emplace_back();
       for (uint32 field = 0; field < VANITY_COLLECTION_DBC_FIELD_COUNT; ++field)
         row.Values[field] = record.GetUInt32(field);
-      row.Values[4] = price->second.DonationPoints;
-      row.Values[5] = price->second.SeasonalPoints;
-      row.Values[6] = price->second.BazaarTokens;
+      // 价格表有本服定价就覆盖官方价，没有就保留 DBC 自带的价格字段 //By leewheel 2026年12月12日
+      if (auto const price = prices.find(itemId); price != prices.end())
+      {
+        row.Values[4] = price->second.DonationPoints;
+        row.Values[5] = price->second.SeasonalPoints;
+        row.Values[6] = price->second.BazaarTokens;
+        prices.erase(price);
+      }
       row.Artwork = std::string(record.GetString(3));
       row.Description = std::string(record.GetString(VANITY_COLLECTION_DESCRIPTION_FIELD));
       row.AdditionalText = std::string(record.GetString(VANITY_COLLECTION_ADDITIONAL_TEXT_FIELD));
       //By leewheel 2026年10月31日
-      if (auto const locale = localeZh.find(record.GetUInt32(1)); locale != localeZh.end())
+      if (auto const locale = localeZh.find(itemId); locale != localeZh.end())
       {
         row.DescriptionZh = locale->second.Description;
         row.AdditionalTextZh = locale->second.AdditionalText;
       }
-      prices.erase(price);
     }
 
+    // 价格表里有、DBC 里没有的条目：客户端没有这一行就渲染不出来，只报警不再丢弃整批行
     for (auto const &[itemId, price] : prices)
-      LOG_ERROR("coa", "coa_client_vanity_collection {} has no VanityCollection.dbc row", itemId);
+      LOG_WARN("coa", "coa_client_vanity_collection {} has no VanityCollection.dbc row", itemId);
+    LOG_INFO("coa", "Loaded {} vanity collection rows from the client VanityCollection.dbc",
+             rows.size());
     return rows;
   }
 
@@ -7655,8 +7703,16 @@ public:
         break;
 
       std::size_t const replies = ExpectedReplies(queue.front());
+      //By leewheel 2026年12月12日
+      // 队头这一条自身的答复数就超过本轮预算（比如没切片的超长批量查询）：
+      // 旧实现在这里直接 break，队头永远出不去，玩家之后所有扩展包全部卡死。
+      // 队列还空着就放它这一轮走完，宁可这一帧多发一点，也不让队列永久阻塞。
       if (replies > budget)
-        break;
+      {
+        if (!packets.empty())
+          break;
+        budget = replies;
+      }
 
       budget -= replies;
       packets.push_back(std::move(queue.front()));
@@ -10805,11 +10861,22 @@ public:
         AscensionCollectionService& service = AscensionCollectionService::Instance();
         uint32 const maxEntries = opcode == CMSG_ITEM_QUERY_BULK ? MAX_ITEM_QUERY_BULK_ENTRIES :
             MAX_CREATURE_QUERY_BULK_ENTRIES;
-        if (ReadBulkQueryEntries(packet, maxEntries).empty())
+        //By leewheel 2026年12月12日 整包按 maxEntries 切片入队，超长只截断并告警，不再整包拒绝
+        uint32 const requested = packet.size() >= sizeof(uint32) ? packet.read<uint32>(0) : 0;
+        std::vector<WorldPacket> chunks =
+            SplitBulkQueryPacket(packet, maxEntries, MAX_BULK_QUERY_REQUEST_ENTRIES);
+        if (chunks.empty())
             service.RejectClientPacket(session->GetAccountId(), packet, "malformed bulk query");
         else
-            service.QueueClientPacket(session->GetAccountId(), packet);
+        {
+            if (requested > MAX_BULK_QUERY_REQUEST_ENTRIES)
+                LOG_WARN("coa", "Bulk query 0x{:04X} from account {} asked {} entries, only the first {} are answered",
+                         opcode, session->GetAccountId(), requested, MAX_BULK_QUERY_REQUEST_ENTRIES);
+            for (WorldPacket& chunk : chunks)
+                service.QueueClientPacket(session->GetAccountId(), chunk);
+        }
         return false;
+        //End By leewheel
     }
 
     static constexpr std::array<uint32, 13> kChallengeCmsgs = {
