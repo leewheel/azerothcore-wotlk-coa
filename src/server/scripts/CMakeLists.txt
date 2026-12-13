@@ -231,6 +231,9 @@ add_library(scripts STATIC
 target_link_libraries(scripts
   PRIVATE
     acore-core-interface
+    # By leewheel 2026年12月13日 - 自动钓鱼要调 coa 里的 CoAFishBucket / RunAscensionClientLua
+    coa
+    #End By leewheel
   PUBLIC
     game-interface
     libsidecar)

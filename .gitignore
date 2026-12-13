@@ -27,6 +27,10 @@
 /data/sql/custom/*
 /src/server/scripts/Custom/*
 !/src/server/scripts/Custom/README.md
+# By leewheel 2026年12月13日 - AutoFish 是本服自研脚本，放行让 GitHub Desktop 能看到本地改动
+#   （只放行目录，不跟踪内容；不 add / 不 commit 就不会进远端）
+!/src/server/scripts/Custom/AutoFish/
+#End By leewheel
 
 /*.override.yml
 /*.override.yaml

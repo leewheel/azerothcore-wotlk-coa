@@ -42,6 +42,12 @@ void AddSC_CoACursorTip();                  // 光标信息下发（配合客户
 void AddSC_AscensionCustomClassFallback();  // 自定义职业的原型职业映射 //By leewheel 2026年10月31日
 void AddSC_CoAChatLog();
 void AddSC_CoAPortablePartyPlatter();
+// By leewheel 2026年12月13日 - 自动钓鱼鱼桶
+void AddSC_CoAFishBucket();
+//End By leewheel
+
+// 天气氛围 WeatherVibe —— 已并入主项目（原 modules/mod_weather_vibe）
+void AddCoAWeatherVibeScripts();
 void AddSC_AscensionItemScaling();
 void AddSC_AscensionNativeItemScaling();
 void AddSC_AscensionQuestScaling();
@@ -935,6 +941,8 @@ void AddCoAScripts()
     AddSC_AscensionCustomClassFallback();
     AddSC_CoAChatLog();
     AddSC_CoAPortablePartyPlatter();
+    AddSC_CoAFishBucket();                  // 自动钓鱼鱼桶（creature entry 18）//By leewheel 2026年12月13日
+    AddCoAWeatherVibeScripts();             // 天气氛围（区域天气引擎 + .wvibe 命令）
     AddSC_AscensionItemScaling();
     AddSC_AscensionNativeItemScaling();
     AddSC_AscensionQuestScaling();
