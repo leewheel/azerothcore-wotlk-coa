@@ -854,6 +854,8 @@ end
     }
 
     // 把鱼桶挪到玩家身边（自动钓鱼期间由距离检查每 2 秒纠正一次）
+    // 落点刻意「不盲目压地」：玩家站在码头/桥上时，压地会把 z 压到水底，
+    // 桶就沉在水面下看不见，玩家只会觉得「鱼桶没出来」。
     void MoveBucketNextTo(Player* player, Creature* creature)
     {
         if (!player || !creature)
@@ -861,10 +863,20 @@ end
 
         float x, y, z;
         player->GetClosePoint(x, y, z, 0.0f, FOLLOW_OFFSET);
-        player->UpdateGroundPositionZ(x, y, z);
 
-        creature->NearTeleportTo(x, y, z, creature->GetOrientation());
-        creature->SetHomePosition(x, y, z, creature->GetOrientation());
+        float gx = x, gy = y, gz = z;
+        player->UpdateGroundPositionZ(gx, gy, gz);
+        float const py = player->GetPositionZ();
+        // 压地结果和玩家高度接近才采用，否则就与玩家同高（码头、桥、船上都靠这条）
+        z = (gz > py - 1.0f && gz < py + 2.0f) ? gz : py;
+
+        creature->GetMotionMaster()->Clear();
+        creature->StopMoving();
+        creature->NearTeleportTo(x, y, z, player->GetOrientation());
+        creature->SetHomePosition(x, y, z, player->GetOrientation());
+
+        LOG_INFO("coa", "fish bucket: moved next to {} at ({:.1f}, {:.1f}, {:.1f})",
+                 player->GetName(), x, y, z);
     }
 
     void OpenWindow(Player* player, Creature* creature)
@@ -1252,28 +1264,30 @@ namespace CoAFishBucket
             return;
         }
 
-        // 已经有鱼桶：离得近就直接打开，离太远就让旧的消失后重新放一个
-        // （鱼桶固定在原地不动，不跟着玩家跑）
+        // 已经有鱼桶：直接挪到玩家身边再用。
+        // 以前这里「离得近就只提示一句」，但桶可能沉在水下、卡在码头下面、或者停在
+        // 玩家身后看不见的地方，玩家点了按钮又看不到东西，就会觉得「鱼桶按钮失效」。
         if (Creature* existing = FindSummon(player))
         {
-            if (player->GetDistance(existing) <= MAX_KEEP_DISTANCE)
-            {
-                if (openWindow)
-                    OpenWindow(player, existing);
-                else
-                    SendChat(player, "鱼桶就在旁边，右键它就能取鱼。");
-                return;
-            }
+            MoveBucketNextTo(player, existing);
 
-            existing->DespawnOrUnsummon();
-            g_summoned.erase(player->GetGUID());
+            if (openWindow)
+                OpenWindow(player, existing);
+            else
+                SendChat(player, "鱼桶已放到你身边，右键它就能取鱼。");
+            return;
         }
 
         float x, y, z;
         // 自动钓鱼期间必须落在 2 码内，用更近的跟随落点；手动召唤保持原来的手感
         float const distance = IsFollowing(player->GetGUID()) ? FOLLOW_OFFSET : SUMMON_DISTANCE;
         player->GetClosePoint(x, y, z, 0.0f, distance);
-        player->UpdateGroundPositionZ(x, y, z);
+
+        // 码头 / 桥 / 船上压地会把桶压到水面以下，这里与玩家同高即可
+        float gx = x, gy = y, gz = z;
+        player->UpdateGroundPositionZ(gx, gy, gz);
+        float const py = player->GetPositionZ();
+        z = (gz > py - 1.0f && gz < py + 2.0f) ? gz : py;
 
         // 不设自动消失时间：靠"离开 100 码"和"玩家登出"两处收尾，
         // 这样长时间挂自动钓鱼时鱼桶一直留在旁边
@@ -1287,6 +1301,8 @@ namespace CoAFishBucket
 
         summon->SetOwnerGUID(player->GetGUID());
         g_summoned[player->GetGUID()] = summon->GetGUID();
+        LOG_INFO("coa", "fish bucket: summoned for {} at ({:.1f}, {:.1f}, {:.1f}) following={}",
+                 player->GetName(), x, y, z, IsFollowing(player->GetGUID()));
 
         if (openWindow)
             OpenWindow(player, summon);
