@@ -40,6 +40,17 @@ namespace CoAFishBucket
 
     // 自动钓鱼运行期间调用：身边没有鱼桶就补一个，保证它一直在
     void EnsureSummon(Player* player);
+
+    // ---------- 客户端工具条（鱼桶 + 自动钓鱼共用，By leewheel 2026-12-14） ----------
+
+    // 下发/刷新工具条：两个图标在同一个可拖动框架里，位置读角色库 coa_fish_tray
+    void PushTray(Player* player);
+
+    // 自动钓鱼开关状态同步给工具条（点亮/熄灭那个图标）
+    void SendAutoFishState(Player* player, bool active);
+
+    // 自动钓鱼期间打开跟随：鱼桶被拉在玩家 2 码内，且不会因为走远而消失
+    void SetFollowing(Player* player, bool following);
 }
 //End By leewheel
 

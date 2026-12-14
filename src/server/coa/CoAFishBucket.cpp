@@ -32,13 +32,17 @@
 #include "SharedDefines.h"
 #include "StringConvert.h"
 #include "StringFormat.h"
+#include "Log.h"
 #include "TemporarySummon.h"
+#include "Timer.h"
+#include "Tokenize.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
 
 #include <algorithm>
 #include <array>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -50,12 +54,15 @@ namespace
 
     constexpr uint32 GOSSIP_TEXT_ID = 9990700;              // npc_text，与 gossip_menu 9997300 对应
     constexpr float SUMMON_DISTANCE = 1.6f;                // 召唤在玩家身旁的距离
+    constexpr float FOLLOW_DISTANCE = 2.0f;                // 自动钓鱼期间：鱼桶与玩家允许的最大距离
+    constexpr float FOLLOW_OFFSET = 1.2f;                  // 跟随 / 重新放置时的落点距离（保证 < 2 码）
     constexpr float MAX_KEEP_DISTANCE = 100.0f;            // 玩家离超过 100 码，鱼桶自动消失
     constexpr uint32 DISTANCE_CHECK_MS = 2000;             // 距离检查间隔
 
     constexpr uint32 WINDOW_REQUIREMENT_TYPE = 27;         // 与便携派对拼盘同一通道
     constexpr uint32 WINDOW_REQUIREMENT_ROW = 16267;
     constexpr char WINDOW_TOKEN[] = "COA_FISH_BUCKET_WINDOW";
+    constexpr char TRAY_TOKEN[] = "COA_FISH_TRAY";           // 鱼桶 + 自动钓鱼共用的可拖动工具条
     constexpr char BUTTON_TOKEN[] = "COA_FISH_BUCKET_BUTTON";
 
     constexpr char ADDON_PREFIX[] = "COAFISH";
@@ -86,6 +93,16 @@ namespace
 
     std::unordered_map<ObjectGuid, BucketData> g_bucketData;
     std::unordered_map<ObjectGuid, ObjectGuid> g_summoned;     // 玩家 -> 自己那只鱼桶
+    // 玩家 -> 跟随截止时间。自动钓鱼每 10 秒续一次，30 秒没有续就自动失效：
+    // 这样即使自动钓鱼被死亡/断线中断、没走到 StopAutoFish，鱼桶也不会一直吊在玩家身上。
+    std::unordered_map<ObjectGuid, uint32> g_followUntil;
+    constexpr uint32 FOLLOW_TTL_MS = 30 * 1000;
+
+    bool IsFollowing(ObjectGuid guid)
+    {
+        auto itr = g_followUntil.find(guid);
+        return itr != g_followUntil.end() && itr->second > getMSTime();
+    }
     std::unordered_map<ObjectGuid, uint32> g_lastFullWarn;      // 桶满提示节流
     std::unordered_map<ObjectGuid, bool> g_buttonKnown;         // 客户端按钮显示状态
     std::unordered_map<ObjectGuid, uint32> g_distanceTimer;     // 距离检查节流
@@ -162,15 +179,20 @@ namespace
 
     // ==================== 客户端通信 ====================
 
-    void SendAddon(Player* player, std::string const& body)
+    void SendAddonRaw(Player* player, char const* prefix, std::string const& body)
     {
         if (!player || !player->GetSession())
             return;
 
         WorldPacket packet;
         ChatHandler::BuildChatPacket(packet, CHAT_MSG_WHISPER, LANG_ADDON, player, player,
-            std::string(ADDON_PREFIX) + "\t" + body);
+            std::string(prefix) + "\t" + body);
         player->SendDirectMessage(&packet);
+    }
+
+    void SendAddon(Player* player, std::string const& body)
+    {
+        SendAddonRaw(player, ADDON_PREFIX, body);
     }
 
     void SendChat(Player* player, std::string const& text)
@@ -435,36 +457,239 @@ end
 f:Show()
 )lua";
 
-    // 召唤按钮：学会钓鱼后出现在小地图左侧，点击即召唤鱼桶并直接打开窗口
-    constexpr char BUTTON_LUA[] = R"lua(
-if not CoAFishBucketButton then
-    local PREFIX = "COAFISH"
-    local button = CreateFrame("Button", "CoAFishBucketButton", Minimap)
-    button:SetSize(30, 30)
-    button:SetPoint("TOPRIGHT", Minimap, "TOPLEFT", -6, -4)
-    button:SetNormalTexture("Interface\\Icons\\INV_Misc_Fish_03")
-    button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    button:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
-    button:RegisterForClicks("LeftButtonUp")
-    button:SetScript("OnClick", function()
-        SendAddonMessage(PREFIX, "SUMMON", "WHISPER", UnitName("player"))
+    // 客户端工具条：鱼桶 + 自动钓鱼两个图标放进同一个可拖动框架，一起移动。
+    // 拖动方式 Shift + 右键；松手后把位置报给服务端存进角色库（coa_fish_tray），下次登录原样复原。
+    // 服务端会在脚本开头拼一行 `local SAVED_X, SAVED_Y = <x>, <y>`。
+    // By leewheel 2026-12-14
+    constexpr char TRAY_LUA[] = R"lua(
+local BUCKET_PREFIX = "COAFISH"
+local FISH_PREFIX = "COAAF"
+local FISHING_SPELLS = { 51294, 33095, 18248, 7732, 7731, 7620 }
+
+local function Send(prefix, body)
+    SendAddonMessage(prefix, body, "WHISPER", UnitName("player"))
+end
+
+local tray = CoAFishTray
+
+if not tray then
+    tray = CreateFrame("Frame", "CoAFishTray", UIParent)
+    tray:SetSize(64, 30)
+    tray:SetFrameStrata("MEDIUM")
+    tray:SetMovable(true)
+    tray:SetClampedToScreen(true)
+
+    if SAVED_X and SAVED_Y then
+        tray:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", SAVED_X, SAVED_Y)
+    else
+        -- 默认落在小地图左边缘外侧，让开各家插件图标挤的那一列
+        tray:SetPoint("TOPRIGHT", Minimap, "TOPLEFT", -46, 0)
+    end
+
+    local function StartDrag()
+        tray.moving = true
+        tray:StartMoving()
+    end
+
+    local function FinishDrag()
+        if not tray.moving then
+            return
+        end
+        tray.moving = false
+        tray:StopMovingOrSizing()
+
+        local left, bottom = tray:GetLeft(), tray:GetBottom()
+        if not left or not bottom then
+            return
+        end
+
+        -- 统一锚到屏幕左下角，换分辨率也不会跑偏
+        left, bottom = math.floor(left + 0.5), math.floor(bottom + 0.5)
+        tray:ClearAllPoints()
+        tray:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
+        Send(BUCKET_PREFIX, "POS\t" .. left .. "\t" .. bottom)
+    end
+
+    -- 右键松手可能落在别的框架上，收不到 OnMouseUp，这里兜底收尾
+    tray:SetScript("OnUpdate", function(self)
+        if self.moving and not IsMouseButtonDown("RightButton") then
+            FinishDrag()
+        end
     end)
-    button:SetScript("OnEnter", function(self)
+
+    local function MakeIcon(index, texture)
+        local button = CreateFrame("Button", nil, tray)
+        button:SetSize(30, 30)
+        button:SetPoint("BOTTOMLEFT", tray, "BOTTOMLEFT", (index - 1) * 34, 0)
+        button:SetNormalTexture(texture)
+        local normal = button:GetNormalTexture()
+        if normal then
+            normal:SetAllPoints(button)
+        end
+        button:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
+        button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+        button:RegisterForClicks("LeftButtonUp")
+        button:SetScript("OnMouseDown", function(_, mouseButton)
+            if mouseButton == "RightButton" and IsShiftKeyDown() then
+                StartDrag()
+            end
+        end)
+        button:SetScript("OnMouseUp", function()
+            FinishDrag()
+        end)
+        button:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+        end)
+        return button
+    end
+
+    local bucket = MakeIcon(1, "Interface\\Icons\\INV_Misc_Fish_03")
+    bucket:SetScript("OnClick", function()
+        Send(BUCKET_PREFIX, "SUMMON")
+    end)
+    bucket:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("鱼桶")
-        GameTooltip:AddLine("点击召唤鱼桶，取出自动钓鱼的渔获", 1, 1, 1)
+        GameTooltip:AddLine("左键：召唤鱼桶并打开", 1, 1, 1)
+        GameTooltip:AddLine("Shift+右键拖动可换位置", 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
-    button:SetScript("OnLeave", function()
-        GameTooltip:Hide()
+    tray.bucket = bucket
+
+    local fishing = MakeIcon(2, "Interface\\Icons\\Trade_Fishing")
+    local activeBorder = fishing:CreateTexture(nil, "OVERLAY")
+    activeBorder:SetTexture("Interface\\Buttons\\UI-Quickslot2")
+    activeBorder:SetAllPoints(fishing)
+    activeBorder:SetVertexColor(0.2, 1, 0.2)
+    activeBorder:Hide()
+    fishing.activeBorder = activeBorder
+
+    fishing:SetScript("OnClick", function(self)
+        if self.ready then
+            Send(FISH_PREFIX, "TOGGLE")
+        end
+    end)
+    fishing:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("自动钓鱼")
+        if self.active then
+            GameTooltip:AddLine("运行中：点一下关闭", 0.2, 1, 0.2)
+        elseif self.ready then
+            GameTooltip:AddLine("就绪：点一下开始", 1, 1, 1)
+        else
+            GameTooltip:AddLine("条件不足：需要学会钓鱼、带着鱼竿、非战斗非死亡", 1, 0.35, 0.35)
+        end
+        GameTooltip:AddLine("Shift+右键拖动可换位置", 0.7, 0.7, 0.7)
+        GameTooltip:Show()
+    end)
+    tray.fishing = fishing
+
+    local function HasFishingSpell()
+        for index = 1, #FISHING_SPELLS do
+            if IsSpellKnown(FISHING_SPELLS[index]) then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function IsFishingPoleLink(link)
+        if not link then
+            return false
+        end
+        local _, _, _, _, _, classID, subClassID = GetItemInfo(link)
+        return classID == 2 and subClassID == 20
+    end
+
+    local function HasFishingPole()
+        for bag = 0, 4 do
+            for slot = 1, GetContainerNumSlots(bag) do
+                if IsFishingPoleLink(GetContainerItemLink(bag, slot)) then
+                    return true
+                end
+            end
+        end
+        return IsFishingPoleLink(GetInventoryItemLink("player", 16))
+    end
+
+    local function Refresh()
+        local active = (tray.active == true)
+        local ready = HasFishingSpell() and HasFishingPole()
+            and not UnitAffectingCombat("player") and not UnitIsDeadOrGhost("player")
+
+        fishing.active = active
+        fishing.ready = active or ready
+        fishing:SetAlpha((active or ready) and 1 or 0.4)
+
+        if active then
+            activeBorder:Show()
+        else
+            activeBorder:Hide()
+        end
+    end
+    tray.Refresh = Refresh
+
+    local events = CreateFrame("Frame")
+    events:RegisterEvent("PLAYER_ENTERING_WORLD")
+    events:RegisterEvent("PLAYER_REGEN_DISABLED")
+    events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    events:RegisterEvent("BAG_UPDATE")
+    events:RegisterEvent("SPELLS_CHANGED")
+    events:RegisterEvent("CHAT_MSG_ADDON")
+    events:SetScript("OnEvent", function(_, event, ...)
+        if event == "CHAT_MSG_ADDON" then
+            local prefix, text, channel, sender = ...
+            if prefix ~= FISH_PREFIX or channel ~= "WHISPER" or sender ~= UnitName("player") then
+                return
+            end
+            if text == "STATE 1" then
+                tray.active = true
+                Refresh()
+            elseif text == "STATE 0" then
+                tray.active = false
+                Refresh()
+            end
+            return
+        end
+        Refresh()
+    end)
+
+    local ticker = CreateFrame("Frame")
+    ticker:SetScript("OnUpdate", function(self, elapsed)
+        self.acc = (self.acc or 0) + elapsed
+        if self.acc < 1 then
+            return
+        end
+        self.acc = 0
+        Refresh()
     end)
 end
-CoAFishBucketButton:Show()
+
+tray:Show()
+if tray.Refresh then
+    tray.Refresh()
+end
 )lua";
 
-    constexpr char BUTTON_HIDE_LUA[] = R"lua(
+    constexpr char HIDE_TRAY_LUA[] = R"lua(
+if CoAFishTray then
+    CoAFishTray:Hide()
+end
+)lua";
+
+    // 旧版是三个独立图标（鱼桶 / 自动钓鱼 / 运行状态），老会话里还挂着，升级后一起收掉
+    constexpr char HIDE_OLD_BUCKET_BUTTON_LUA[] = R"lua(
 if CoAFishBucketButton then
     CoAFishBucketButton:Hide()
+end
+)lua";
+
+    constexpr char HIDE_OLD_AUTOFISH_UI_LUA[] = R"lua(
+if CoAAutoFishButton then
+    CoAAutoFishButton:Hide()
+end
+if CoAAutoFishState then
+    CoAAutoFishState:Hide()
 end
 )lua";
 
@@ -473,7 +698,72 @@ end
         RunAscensionClientLua(player, { WINDOW_REQUIREMENT_TYPE, WINDOW_REQUIREMENT_ROW, WINDOW_TOKEN, WINDOW_LUA });
     }
 
-    // force = true 时无条件下发一次：客户端 /reload 会清掉热补丁注入的界面，靠它把按钮补回来
+    // ==================== 工具条位置存档 ====================
+    // 存在角色库 coa_fish_tray 里，跟着角色走：换机器、换分辨率都原样复原。
+    // 表不存在时只用默认位置，不报错、不影响运行。
+
+    struct TrayLayout
+    {
+        bool Loaded = false;
+        bool HasSaved = false;
+        int32 X = 0;
+        int32 Y = 0;
+    };
+
+    std::unordered_map<ObjectGuid, TrayLayout> g_trayLayout;
+
+    bool HasTrayTable()
+    {
+        static int8 cached = -1;
+        if (cached < 0)
+        {
+            cached = CharacterDatabase.Query(
+                "SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'coa_fish_tray'") ? 1 : 0;
+            if (!cached)
+                LOG_WARN("coa", "Character table coa_fish_tray is missing: fishing tray position will not persist");
+        }
+        return cached == 1;
+    }
+
+    TrayLayout& GetTrayLayout(Player* player)
+    {
+        TrayLayout& layout = g_trayLayout[player->GetGUID()];
+        if (layout.Loaded)
+            return layout;
+
+        layout.Loaded = true;
+        if (!HasTrayTable())
+            return layout;
+
+        if (QueryResult result = CharacterDatabase.Query(Acore::StringFormat(
+                "SELECT `pos_x`, `pos_y` FROM `coa_fish_tray` WHERE `guid` = {}",
+                player->GetGUID().GetCounter())))
+        {
+            Field* fields = result->Fetch();
+            layout.X = fields[0].Get<int32>();
+            layout.Y = fields[1].Get<int32>();
+            layout.HasSaved = true;
+        }
+        return layout;
+    }
+
+    void SaveTrayLayout(Player* player, int32 x, int32 y)
+    {
+        TrayLayout& layout = GetTrayLayout(player);
+        layout.HasSaved = true;
+        layout.X = x;
+        layout.Y = y;
+
+        if (!HasTrayTable())
+            return;
+
+        CharacterDatabase.Execute(Acore::StringFormat(
+            "REPLACE INTO `coa_fish_tray` (`guid`, `pos_x`, `pos_y`) VALUES ({}, {}, {})",
+            player->GetGUID().GetCounter(), x, y));
+    }
+
+    // force = true 时无条件下发一次：客户端 /reload 会清掉热补丁注入的界面，靠它把工具条补回来
     void UpdateButton(Player* player, bool force = false)
     {
         if (!player || !player->GetSession())
@@ -482,23 +772,21 @@ end
         bool const unlocked = CoAFishBucket::IsUnlocked(player);
         bool& known = g_buttonKnown[player->GetGUID()];
 
-        // 没解锁就保证按钮是隐藏的，不清状态也不反复下发
+        // 没解锁就保证工具条是隐藏的，不清状态也不反复下发
         if (!unlocked)
         {
             if (!known)
                 return;
             known = false;
-            RunAscensionClientLua(player, { WINDOW_REQUIREMENT_TYPE, WINDOW_REQUIREMENT_ROW, BUTTON_TOKEN,
-                BUTTON_HIDE_LUA });
+            RunAscensionClientLua(player, { WINDOW_REQUIREMENT_TYPE, WINDOW_REQUIREMENT_ROW, TRAY_TOKEN,
+                HIDE_TRAY_LUA });
             return;
         }
 
         if (!force && known)
             return;
         known = true;
-
-        RunAscensionClientLua(player, { WINDOW_REQUIREMENT_TYPE, WINDOW_REQUIREMENT_ROW, BUTTON_TOKEN,
-            BUTTON_LUA });
+        CoAFishBucket::PushTray(player);
     }
 
     // ==================== 页面数据 ====================
@@ -612,6 +900,20 @@ end
             return nullptr;
         }
         return creature;
+    }
+
+    // 把鱼桶挪到玩家身边（自动钓鱼期间由距离检查每 2 秒纠正一次）
+    void MoveBucketNextTo(Player* player, Creature* creature)
+    {
+        if (!player || !creature)
+            return;
+
+        float x, y, z;
+        player->GetClosePoint(x, y, z, 0.0f, FOLLOW_OFFSET);
+        player->UpdateGroundPositionZ(x, y, z);
+
+        creature->NearTeleportTo(x, y, z, creature->GetOrientation());
+        creature->SetHomePosition(x, y, z, creature->GetOrientation());
     }
 
     void OpenWindow(Player* player, Creature* creature)
@@ -758,7 +1060,15 @@ end
             if (!creature)
                 return;
 
-            // 鱼桶固定原地不动；玩家一走远它就消失，不跟随
+            // 自动钓鱼期间：鱼桶跟着玩家走，超过 2 码就拉回身边，不会因为走远而消失
+            if (IsFollowing(guid))
+            {
+                if (player->GetDistance(creature) > FOLLOW_DISTANCE)
+                    MoveBucketNextTo(player, creature);
+                return;
+            }
+
+            // 手动召唤的鱼桶固定原地不动；玩家一走远它就消失
             if (player->GetDistance(creature) > MAX_KEEP_DISTANCE)
             {
                 creature->DespawnOrUnsummon();
@@ -787,6 +1097,8 @@ end
             g_buttonKnown.erase(guid);
             g_distanceTimer.erase(guid);
             g_buttonTimer.erase(guid);
+            g_followUntil.erase(guid);
+            g_trayLayout.erase(guid);
         }
 
         bool OnPlayerUpdateFishingSkill(Player* player, int32 /*skill*/, int32 /*zone_skill*/,
@@ -812,13 +1124,27 @@ end
     private:
         static void HandleAddon(Player* player, std::string const& body)
         {
-            std::size_t const space = body.find(' ');
+            // 空格或制表符都当分隔：POS 那条用 \t 分隔三个字段，别的命令仍是 "ACTION ARG"
+            std::size_t const space = body.find_first_of(" \t");
             std::string const action = body.substr(0, space);
             std::string const argument = space == std::string::npos ? std::string() : body.substr(space + 1);
 
             if (action == "SUMMON")
             {
                 CoAFishBucket::SummonNear(player);
+                return;
+            }
+
+            // 工具条拖完上报位置：POS<tab>x<tab>y（相对屏幕左下角），存角色库
+            if (action == "POS")
+            {
+                std::vector<std::string_view> parts = Acore::Tokenize(argument, '\t', false);
+                if (parts.size() == 2)
+                {
+                    int32 const x = std::clamp(Acore::StringTo<int32>(parts[0]).value_or(0), -4000, 4000);
+                    int32 const y = std::clamp(Acore::StringTo<int32>(parts[1]).value_or(0), -4000, 4000);
+                    SaveTrayLayout(player, x, y);
+                }
                 return;
             }
 
@@ -993,7 +1319,9 @@ namespace CoAFishBucket
         }
 
         float x, y, z;
-        player->GetClosePoint(x, y, z, player->GetObjectSize() / 2, SUMMON_DISTANCE);
+        // 自动钓鱼期间必须落在 2 码内，用更近的跟随落点；手动召唤保持原来的手感
+        float const distance = IsFollowing(player->GetGUID()) ? FOLLOW_OFFSET : SUMMON_DISTANCE;
+        player->GetClosePoint(x, y, z, 0.0f, distance);
         player->UpdateGroundPositionZ(x, y, z);
 
         // 不设自动消失时间：靠"离开 100 码"和"玩家登出"两处收尾，
@@ -1023,18 +1351,75 @@ namespace CoAFishBucket
         if (Creature* creature = FindSummon(player))
             creature->DespawnOrUnsummon();
         g_summoned.erase(player->GetGUID());
+        g_followUntil.erase(player->GetGUID());
+    }
+
+    void SetFollowing(Player* player, bool following)
+    {
+        if (!player)
+            return;
+
+        if (following)
+            g_followUntil[player->GetGUID()] = getMSTime() + FOLLOW_TTL_MS;
+        else
+            g_followUntil.erase(player->GetGUID());
     }
 
     void EnsureSummon(Player* player)
     {
-        if (!player || !player->IsInWorld() || player->isDead() || player->IsInCombat())
+        if (!player || !player->IsInWorld() || player->isDead())
             return;
 
-        // 自动钓鱼期间鱼桶必须一直在：被玩家走远弄没了就重新放一个在身边
-        if (FindSummon(player))
+        // 自动钓鱼期间鱼桶必须一直在、而且在手边：先打上跟随标记，
+        // 之后的 2 秒距离检查会负责把它拉回 2 码内，不再"走远就消失"。
+        SetFollowing(player, true);
+
+        if (Creature* existing = FindSummon(player))
+        {
+            if (player->GetDistance(existing) > FOLLOW_DISTANCE)
+                MoveBucketNextTo(player, existing);
+            return;
+        }
+
+        // 新建要走战斗检查：战斗中不放新桶（旧桶这会儿还在跟着）
+        if (player->IsInCombat())
             return;
 
         SummonNear(player, false);
+    }
+
+    void SendAutoFishState(Player* player, bool active)
+    {
+        if (!player || !player->GetSession())
+            return;
+
+        // 工具条监听 COAAF 前缀：STATE 1 点亮自动钓鱼图标，STATE 0 熄灭
+        SendAddonRaw(player, "COAAF", active ? "STATE 1" : "STATE 0");
+    }
+
+    void PushTray(Player* player)
+    {
+        if (!player || !player->GetSession())
+            return;
+
+        if (!IsUnlocked(player))
+            return;
+
+        TrayLayout& layout = GetTrayLayout(player);
+        std::string script;
+        if (layout.HasSaved)
+            script = Acore::StringFormat("local SAVED_X, SAVED_Y = {}, {}\n", layout.X, layout.Y);
+        else
+            script = "local SAVED_X, SAVED_Y = nil, nil\n";
+        script += TRAY_LUA;
+
+        RunAscensionClientLua(player, { WINDOW_REQUIREMENT_TYPE, WINDOW_REQUIREMENT_ROW, TRAY_TOKEN, script });
+
+        // 老会话里还挂着旧版那几个独立图标，顺手收掉（新登录本来就没有）
+        RunAscensionClientLua(player, { WINDOW_REQUIREMENT_TYPE, WINDOW_REQUIREMENT_ROW,
+            "COA_FISH_BUCKET_BUTTON", HIDE_OLD_BUCKET_BUTTON_LUA });
+        RunAscensionClientLua(player, { WINDOW_REQUIREMENT_TYPE, WINDOW_REQUIREMENT_ROW,
+            "COA_AUTOFISH_UI", HIDE_OLD_AUTOFISH_UI_LUA });
     }
 }
 
