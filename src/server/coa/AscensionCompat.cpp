@@ -11329,6 +11329,143 @@ public:
   }
 };
 
+namespace AscensionRetiredSpells
+{
+
+// 旧 VanityCollection.dbc f76 有、2026.12.13 基准没有的法术（升序，二分查找）。
+inline constexpr std::array<uint32, 164> Baseline = {{
+    301676, 359555, 359790, 359915, 359982, 360046, 360516, 447044,
+    447118, 448664, 448868, 449057, 451886, 453134, 453716, 453973,
+    454407, 454432, 454454, 454473, 454489, 454502, 456473, 456779,
+    456877, 456966, 457046, 457117, 457359, 457867, 458111, 458230,
+    458337, 459160, 459172, 459261, 459317, 461395, 461529, 461850,
+    461896, 461933, 461989, 462020, 462112, 462156, 462221, 462237,
+    462366, 462373, 462480, 462699, 463474, 463569, 463673, 463707,
+    463738, 463879, 463904, 463926, 464012, 464551, 464579, 464628,
+    464671, 464717, 464757, 464849, 465658, 465680, 465775, 465803,
+    465956, 466189, 466575, 469488, 482026, 499420, 500914, 511486,
+    513535, 518456, 518658, 519113, 519751, 519865, 520125, 520385,
+    520478, 520716, 520806, 520906, 520967, 521086, 521187, 521209,
+    521267, 521426, 521506, 521727, 521810, 521920, 521945, 521967,
+    521986, 522020, 522098, 522254, 522412, 522562, 522627, 522842,
+    522864, 522916, 522953, 523103, 523183, 523284, 523358, 523447,
+    523484, 523518, 523543, 523632, 523660, 523781, 523824, 523861,
+    523974, 524083, 524132, 524169, 524203, 524295, 524356, 524414,
+    524466, 524943, 525017, 525054, 525110, 525193, 525254, 525367,
+    525422, 525450, 525508, 525563, 525615, 525664, 525710, 525771,
+    525796, 525993, 526079, 526159, 526261, 526301, 526338, 526372,
+    526403, 526431, 526477, 526572,
+}};
+
+class Registry
+{
+public:
+    static Registry& Instance()
+    {
+        static Registry instance;
+        return instance;
+    }
+
+    // world 库建好 coa_retired_spells 之后调用；表缺失时只用内置基线，不影响运行。
+    void LoadFromDB()
+    {
+        std::unordered_set<uint32> ids(Baseline.begin(), Baseline.end());
+        bool const hasTable = WorldDatabase.Query(
+            "SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
+            "AND TABLE_NAME = 'coa_retired_spells'") != nullptr;
+
+        if (hasTable)
+        {
+            if (QueryResult result = WorldDatabase.Query("SELECT `SpellId` FROM `coa_retired_spells`"))
+            {
+                do
+                {
+                    if (uint32 const spellId = (*result)[0].Get<uint32>())
+                        ids.insert(spellId);
+                } while (result->NextRow());
+            }
+        }
+        else
+            LOG_WARN("coa", "World table coa_retired_spells is missing: only the {} built-in retired "
+                     "spells are enforced", Baseline.size());
+
+        std::lock_guard<std::mutex> lock(_lock);
+        _ids = std::move(ids);
+        LOG_INFO("coa", "Retired spell list ready: {} spell(s), {} built in", _ids.size(), Baseline.size());
+    }
+
+    [[nodiscard]] bool Contains(uint32 spellId) const
+    {
+        std::lock_guard<std::mutex> lock(_lock);
+        return _ids.contains(spellId);
+    }
+
+    [[nodiscard]] std::vector<uint32> FindOn(Player* player) const
+    {
+        std::vector<uint32> hits;
+        if (!player)
+            return hits;
+
+        std::lock_guard<std::mutex> lock(_lock);
+        for (uint32 const spellId : _ids)
+            if (player->HasSpell(spellId))
+                hits.push_back(spellId);
+
+        std::sort(hits.begin(), hits.end());
+        return hits;
+    }
+
+    // 摘掉一个角色身上的全部名单法术，返回条数。
+    // 动作条单独扫一遍：已经被更新包 SQL 清过库的角色，m_spells 里根本没有这些法术，
+    // 但按钮还指着它们，只按 HasSpell 判断会漏掉，客户端就留一串空白按钮。
+    std::size_t Strip(Player* player, char const* reason) const
+    {
+        if (!player)
+            return 0;
+
+        bool barsChanged = false;
+        for (uint8 button = 0; button < MAX_ACTION_BUTTONS; ++button)
+        {
+            ActionButton const* action = player->GetActionButton(button);
+            if (!action || action->GetType() != ACTION_BUTTON_SPELL || !Contains(action->GetAction()))
+                continue;
+
+            player->removeActionButton(button);
+            barsChanged = true;
+        }
+        if (barsChanged)
+            player->SendActionButtons(1);
+
+        std::vector<uint32> const hits = FindOn(player);
+        if (hits.empty())
+            return 0;
+
+        for (uint32 const spellId : hits)
+        {
+            player->removeSpell(spellId, SPEC_MASK_ALL, false);
+            player->SendLearnPacket(spellId, false);
+        }
+
+        std::string list;
+        for (uint32 const spellId : hits)
+        {
+            if (!list.empty())
+                list += ' ';
+            list += std::to_string(spellId);
+        }
+
+        LOG_INFO("coa", "Removed {} retired spell(s) from {} ({}): {}", hits.size(), player->GetName(),
+                 reason, list);
+        return hits.size();
+    }
+
+private:
+    mutable std::mutex _lock;
+    std::unordered_set<uint32> _ids = std::unordered_set<uint32>(Baseline.begin(), Baseline.end());
+};
+
+} // namespace AscensionRetiredSpells
+
 class AscensionCompatPlayerScript : public PlayerScript {
     std::mutex _pendingEquipmentLock;
     std::unordered_map<ObjectGuid, std::vector<ObjectGuid>> _pendingEquipment;
@@ -11583,6 +11720,11 @@ public:
   void OnPlayerLogin(Player *player) override {
     if (ascensionCompatConfig.GetConfigValue<bool>(
             AscensionCompatConfig::ENABLED)) {
+      //By leewheel 2026年12月14日
+      // 藏品泄漏法术收口：老角色的技能书里那几个「未拥有此收藏」的技能在这里摘掉，
+      // 与职业/国度无关（只认法术来源），自由国度那种技能随机的角色不会受影响。
+      AscensionRetiredSpells::Registry::Instance().Strip(player, "login");
+      //End By leewheel
       AscensionClassService::Instance().OnPlayerLogin(player);
       RemoveLegacyQuestSpells(player);
       SynchronizeAscensionClassMechanics(player);
@@ -11626,6 +11768,18 @@ public:
   void OnPlayerLearnSpell(Player *player, uint32 spellId) override {
     if (!ascensionCompatConfig.GetConfigValue<bool>(AscensionCompatConfig::ENABLED))
       return;
+
+    //By leewheel 2026年12月14日
+    // 退场名单里的法术不再发放：训练师、物品、任务、脚本、GM 命令一律拦住，
+    // 免得玩家又从别的入口把藏品泄漏出来的技能学回来。
+    if (AscensionRetiredSpells::Registry::Instance().Contains(spellId))
+    {
+      player->removeSpell(spellId, SPEC_MASK_ALL, false);
+      player->SendLearnPacket(spellId, false);
+      LOG_INFO("coa", "Refused retired spell {} on {}", spellId, player->GetName());
+      return;
+    }
+    //End By leewheel
 
     auto& service = AscensionClassService::Instance();
     if (IsAscensionCustomClass(player) && !AscensionWildcard::IsWildcardHero(player) &&
@@ -12329,6 +12483,9 @@ public:
     ReportLegacyItemTemplateTable();
     AscensionCompatData::LoadCoATalentData();
     AscensionClassService::Instance().WarmupProgressionTables();
+    //By leewheel 2026年12月14日 退场法术名单：内置基线 + world 库 coa_retired_spells
+    AscensionRetiredSpells::Registry::Instance().LoadFromDB();
+    //End By leewheel
     if (!ascensionCompatConfig.GetConfigValue<bool>(
             AscensionCompatConfig::ENABLED))
       return;
