@@ -464,7 +464,6 @@ f:Show()
     constexpr char TRAY_LUA[] = R"lua(
 local BUCKET_PREFIX = "COAFISH"
 local FISH_PREFIX = "COAAF"
-local FISHING_SPELLS = { 51294, 33095, 18248, 7732, 7731, 7620 }
 
 local function Send(prefix, body)
     SendAddonMessage(prefix, body, "WHISPER", UnitName("player"))
@@ -564,62 +563,32 @@ if not tray then
     activeBorder:Hide()
     fishing.activeBorder = activeBorder
 
-    fishing:SetScript("OnClick", function(self)
-        if self.ready then
-            Send(FISH_PREFIX, "TOGGLE")
-        end
+    -- 点一下就把请求发给服务端，客户端不自己判断条件。
+    -- 之前的版本在这里查 IsSpellKnown + 背包里的鱼竿，实测会误判：鱼竿没进物品缓存时
+    -- GetItemInfo 返回 nil，学的是 CoA 自定义钓鱼法术时也不在那张固定清单里，
+    -- 于是明明条件都满足，图标却是灰的、点不动。判定统一交给服务端，
+    -- 不满足时服务端会用黄字说明到底缺什么。
+    fishing:SetScript("OnClick", function()
+        Send(FISH_PREFIX, "TOGGLE")
     end)
     fishing:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("自动钓鱼")
         if self.active then
             GameTooltip:AddLine("运行中：点一下关闭", 0.2, 1, 0.2)
-        elseif self.ready then
-            GameTooltip:AddLine("就绪：点一下开始", 1, 1, 1)
         else
-            GameTooltip:AddLine("条件不足：需要学会钓鱼、带着鱼竿、非战斗非死亡", 1, 0.35, 0.35)
+            GameTooltip:AddLine("点一下开始", 1, 1, 1)
+            GameTooltip:AddLine("需要学会钓鱼、带着鱼竿、站在可钓的水边", 0.8, 0.8, 0.8)
         end
         GameTooltip:AddLine("Shift+右键拖动可换位置", 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
     tray.fishing = fishing
 
-    local function HasFishingSpell()
-        for index = 1, #FISHING_SPELLS do
-            if IsSpellKnown(FISHING_SPELLS[index]) then
-                return true
-            end
-        end
-        return false
-    end
-
-    local function IsFishingPoleLink(link)
-        if not link then
-            return false
-        end
-        local _, _, _, _, _, classID, subClassID = GetItemInfo(link)
-        return classID == 2 and subClassID == 20
-    end
-
-    local function HasFishingPole()
-        for bag = 0, 4 do
-            for slot = 1, GetContainerNumSlots(bag) do
-                if IsFishingPoleLink(GetContainerItemLink(bag, slot)) then
-                    return true
-                end
-            end
-        end
-        return IsFishingPoleLink(GetInventoryItemLink("player", 16))
-    end
-
     local function Refresh()
         local active = (tray.active == true)
-        local ready = HasFishingSpell() and HasFishingPole()
-            and not UnitAffectingCombat("player") and not UnitIsDeadOrGhost("player")
-
         fishing.active = active
-        fishing.ready = active or ready
-        fishing:SetAlpha((active or ready) and 1 or 0.4)
+        fishing:SetAlpha(1)      -- 永远可点，不再因为本地误判变灰
 
         if active then
             activeBorder:Show()
@@ -630,37 +599,19 @@ if not tray then
     tray.Refresh = Refresh
 
     local events = CreateFrame("Frame")
-    events:RegisterEvent("PLAYER_ENTERING_WORLD")
-    events:RegisterEvent("PLAYER_REGEN_DISABLED")
-    events:RegisterEvent("PLAYER_REGEN_ENABLED")
-    events:RegisterEvent("BAG_UPDATE")
-    events:RegisterEvent("SPELLS_CHANGED")
     events:RegisterEvent("CHAT_MSG_ADDON")
     events:SetScript("OnEvent", function(_, event, ...)
-        if event == "CHAT_MSG_ADDON" then
-            local prefix, text, channel, sender = ...
-            if prefix ~= FISH_PREFIX or channel ~= "WHISPER" or sender ~= UnitName("player") then
-                return
-            end
-            if text == "STATE 1" then
-                tray.active = true
-                Refresh()
-            elseif text == "STATE 0" then
-                tray.active = false
-                Refresh()
-            end
+        local prefix, text, channel, sender = ...
+        if prefix ~= FISH_PREFIX or channel ~= "WHISPER" or sender ~= UnitName("player") then
             return
         end
-        Refresh()
-    end)
-
-    local ticker = CreateFrame("Frame")
-    ticker:SetScript("OnUpdate", function(self, elapsed)
-        self.acc = (self.acc or 0) + elapsed
-        if self.acc < 1 then
+        if text == "STATE 1" then
+            tray.active = true
+        elseif text == "STATE 0" then
+            tray.active = false
+        else
             return
         end
-        self.acc = 0
         Refresh()
     end)
 end
