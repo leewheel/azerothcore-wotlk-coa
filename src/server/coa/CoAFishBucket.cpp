@@ -353,9 +353,28 @@ if not f then
             return
         end
 
+        -- 服务端每发一页都先来一条 BEGIN：先把这一页的旧格子清空，再用后面的 ROW 填。
+        -- 不这么做的话，取走物品后服务端不再为那一格发 ROW，客户端会把已经空掉的格子
+        -- 一直画着，点下去才提示"这一格是空的"。By leewheel 2026-12-14
+        if strsub(text, 1, 5) == "BEGIN" then
+            local _, page = strsplit("\t", text)
+            page = tonumber(page) or 0
+            for index = 0, PER_PAGE - 1 do
+                rows[page * PER_PAGE + index] = nil
+            end
+            return
+        end
+
         if strsub(text, 1, 4) == "ROW\t" then
             local _, slot, entry, count = strsplit("\t", text)
-            rows[tonumber(slot)] = { entry = tonumber(entry), count = tonumber(count) }
+            slot = tonumber(slot)
+            entry = tonumber(entry)
+            count = tonumber(count)
+            if slot and entry and entry > 0 then
+                rows[slot] = { entry = entry, count = count or 1 }
+            elseif slot then
+                rows[slot] = nil
+            end
             return
         end
 
@@ -492,6 +511,11 @@ end
         if (page >= totalPages)
             page = uint16(totalPages - 1);
 
+        // BEGIN 让客户端先清空这一页的旧格子再填 ROW。
+        // 只发"有东西的格子"是不够的：取走物品后那一格不再出现在 ROW 里，
+        // 客户端会把图标一直留着，点下去才发现是空的。By leewheel 2026-12-14
+        SendAddon(player, Acore::StringFormat("BEGIN\t{}", uint32(page)));
+
         for (uint16 index = 0; index < PAGE_SIZE; ++index)
         {
             uint16 const slot = page * PAGE_SIZE + index;
@@ -502,8 +526,9 @@ end
             if (!item.Entry || !item.Count)
                 continue;
 
-            SendAddon(player, Acore::StringFormat("ROW\t{}\t{}\t{}\t{}",
-                uint32(slot), item.Entry, item.Count, ItemName(item.Entry)));
+            // 物品名不带：客户端用 GetItemInfo 自己取，带上只会让这条包更长（插件消息上限 255 字节）
+            SendAddon(player, Acore::StringFormat("ROW\t{}\t{}\t{}",
+                uint32(slot), item.Entry, item.Count));
         }
 
         SendAddon(player, Acore::StringFormat("PAGE\t{}\t{}\t{}\t{}",
