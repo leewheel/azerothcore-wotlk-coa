@@ -417,7 +417,10 @@ when the case ends, and is likewise run exclusively; the `ping_enabled` step cha
 it is set, every other `CoA.Ping.*` setting is pinned to its documented `coa.conf.dist` default (burst 2, window
 3000 ms, cooldown 3000 ms, duration 5000 ms, action duration 4000 ms, max point distance 300 yd), so a ping scenario
 does not depend on the values a copied config holds. Optional `toggle_xp_disabled: true` turns `ToggleXP.Enabled`
-off for that case and back to the configured state when it ends, and is likewise run exclusively.
+off for that case and back to the configured state when it ends, and is likewise run exclusively. Optional
+`fishing_events: {"enable": true, "chance": 0, "contest_chance": 100, "cooldown_seconds": 0, "pity_catches": 3}`
+replaces every `CoA.FishingEvents.*` setting for that case (an omitted field is `false` or `0`), restores the
+configured values when it ends, and is likewise run exclusively.
 Optional `battleground_rank_catch_up: {"raise_below_top": true, "lower_above_top": false}` sets
 `CoA.Battleground.WideBrackets.SpellParity.RaiseSpellsBelowTop` and
 `CoA.Battleground.WideBrackets.SpellParity.LowerSpellsAboveTop` for that case (an omitted field is disabled, so `{}`
@@ -1042,8 +1045,11 @@ quantity reached inventory and records the item/count. It supports ordinary cont
 reports the inventory increase from its last successful `collect_loot`. Closed windows return zero slots/entry.
 `loot_unlooted_count` reads the open window's count of items still to collect, the value that decides when the
 loot counts as looted. `loot_source_entry` names the entry of the creature or gameobject whose loot the actor has open
-(0 without one). `fishing_event_armed` is 1 while the actor has a `.fishingevent force` event waiting for its next
-open-water catch.
+(0 without one). `corpse_loot_template`, `corpse_loot_min_gold` and `corpse_loot_max_gold` read the open creature
+corpse's template loot ID and money bounds before rate scaling. They return -1 without an open creature corpse.
+`fishing_event_armed` is 1 while the actor has a `.fishingevent force` event waiting for its next
+open-water catch. `fishing_event_misses` counts the actor's open-water catches in a row without a fishing event while
+events are enabled (the bad-luck protection count); an event resets it to 0.
 The `loot_*` item metrics accept an optional `item` that keeps only the slots holding that item or a level-scaled
 copy of it (entries 4400001 and up). `loot_item_armor` reads the first such slot's armor, and `loot_base_entry`
 names the authored item a copy was made from. `carried_item_level`, `carried_item_required_level` and `carried_item_armor`
@@ -1099,6 +1105,8 @@ Besides the Ascension extension opcodes (0x520 and above), the recorded packets 
 and removed spell notices (299, 300 and 515) that the client prints to chat, and `SMSG_TOTEM_CREATED` (1043),
 whose leading byte is the zero-based totem bar slot. `SMSG_INVENTORY_CHANGE_FAILURE` (274) is recorded too; its leading byte is the
 InventoryResult the client shows, for example 60 (not in combat) or 38 (you are dead).
+`SMSG_TAXINODE_STATUS` (427) is recorded as well: the flight master's GUID, then at byte 8 whether its node is known
+(1) or still shows the green "!" (0).
 
 `relog` takes `actor`, commits the character through the native save path, logs it out, and reloads it
 through the native character-login handler. It preserves saved character state and the scenario phase.
@@ -1446,6 +1454,8 @@ query response for that quest, or -1 before one arrives.
 `quest_query_text_contains` takes the same arguments plus `text` and returns 1 when the last quest query response
 for that quest contains that text anywhere (title, log, tracker or completion strings), 0 when it does not, or -1
 before one arrives.
+`quest_query_type` takes the same arguments and returns the quest type (`QuestInfoID`, 1 for Group) in the last quest
+query response for that quest, or -1 before one arrives.
 
 `dungeon_difficulty_packet` takes a player `actor` and `value` (0, 1 or 2), sends the native dungeon
 selection packet through the packet hook and typed session handler, and does not bypass its group or

@@ -1572,7 +1572,15 @@ CoA.FishingEvents.Enable = 0
 CoA.FishingEvents.Chance = 0
 # CooldownSeconds：同一名玩家两次事件之间的最小间隔（秒），0 表示无冷却。
 CoA.FishingEvents.CooldownSeconds = 0
+#By leewheel 2026年12月14日 吸收上游「钓鱼比赛/保底」配置，说明汉化
+# ContestChance：该区域存在钓鱼比赛行（coa_fishing_event.game_event，如荆棘谷钓鱼大赛）时，
+#   用它代替 Chance 作为触发概率（0-100）；0 表示仍用 Chance。
+CoA.FishingEvents.ContestChance = 0
+# PityCatches：保底机制——连续 PityCatches - 1 次垂钓未触发事件时，下一次跳过概率判定
+#   （冷却与区域配置仍然生效）；0 表示关闭。计数只在内存中，玩家下线后清零。
+CoA.FishingEvents.PityCatches = 0
 #End By leewheel
+
 CoA.Ping.Enable = 0
 # Throttle.Burst：Throttle.WindowMs 时间窗内一名玩家可发送的标记次数（至少 1）。
 CoA.Ping.Throttle.Burst = 2
