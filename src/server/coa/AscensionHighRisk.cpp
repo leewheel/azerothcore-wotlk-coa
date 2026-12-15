@@ -436,12 +436,11 @@ void ClaimGold(Player* player, GameObject* object)
 
 constexpr char KillNoteKey[] = "highrisk.kill_note";
 constexpr char OutOfLevelRangeKillerText[] =
-    "You've killed a player that wasn't in your level range (5 levels), no items were dropped.";
+    "你击杀的玩家不在你的等级范围内（相差超过 5 级），不会掉落物品。";
 constexpr char AcrossMaxLevelKillerText[] =
-    "High-Risk loot only drops when both players are max level or both are below it, no items were dropped.";
+    "高风险掉落只在双方都达到满级或双方都未满级时生效，本次不会掉落物品。";
 constexpr char RefusedVictimText[] =
-    "You were killed by a player, but no items were dropped: High-Risk loot only drops when both players are "
-    "max level or both are below it and within 5 levels of each other.";
+    "你被玩家击杀，但没有掉落物品：高风险掉落只在双方都满级或都未满级、且等级相差不超过 5 级时生效。";
 
 struct KillRecord
 {
