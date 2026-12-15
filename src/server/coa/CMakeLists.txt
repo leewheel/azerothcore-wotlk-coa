@@ -24,7 +24,9 @@ if(NOT COA_PROPERTY_TREE_INCLUDE_DIR)
 endif()
 
 set(COA_CONFIG_FILE_LIST "")
-foreach(COA_CONFIG coa_bugreport.conf.dist coa.conf.dist wildcard.conf.dist mod_weather_vibe.conf.dist)
+#By leewheel 20261215 合并上游：保留本地 mod_weather_vibe.conf.dist，同时吸收上游新增的 coa_class_tuning.conf.dist
+foreach(COA_CONFIG coa_bugreport.conf.dist coa_class_tuning.conf.dist coa.conf.dist wildcard.conf.dist mod_weather_vibe.conf.dist)
+#End By leewheel
   CopyModuleConfig("${CMAKE_CURRENT_SOURCE_DIR}/conf/${COA_CONFIG}" coa)
   string(REGEX REPLACE "\\.dist$" "" COA_CONFIG_FILE ${COA_CONFIG})
   string(APPEND COA_CONFIG_FILE_LIST "${COA_CONFIG_FILE},")

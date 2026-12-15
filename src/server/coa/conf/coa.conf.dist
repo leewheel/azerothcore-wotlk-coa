@@ -1594,4 +1594,36 @@ CoA.Ping.DurationMs = 5000
 CoA.Ping.ActionDurationMs = 4000
 # MaxPointDistance：地点标记相对发送者的有效距离，单位码。
 CoA.Ping.MaxPointDistance = 300
+
+#By leewheel 20261215 合并上游：冬幕节世界 BOSS「可憎的格林奇」（冬泉谷）配置段，注释已汉化
+# 冬幕节期间（游戏事件 2）格林奇世界 BOSS 出现在冬泉谷。
+# Enable：设为 1 时，冬幕节期间每隔 IntervalHours 小时降落一次。
+# GM 随时可用 .greench start 强制召唤。
+CoA.WinterVeilGreench.Enable = 1
+# BaseHealth：玩家数不超过 MinPlayers 时格林奇的生命值。
+CoA.WinterVeilGreench.BaseHealth = 33220000
+# HealthPerExtraPlayer：超过 MinPlayers 后每多一名玩家增加的生命值。
+CoA.WinterVeilGreench.HealthPerExtraPlayer = 1993200
+# MinPlayers：战斗按至少这么多玩家设计，生命值不会低于此下限。
+CoA.WinterVeilGreench.MinPlayers = 10
+# WarningMinutes：降落前多少分钟发出全服公告。
+CoA.WinterVeilGreench.WarningMinutes = 20
+# IntervalHours：两次降落的间隔小时数，从服务器时间午夜起算（3 = 00:00、03:00、06:00 ……）。必须是 24 的约数
+# （1、2、3、4、6、8、12 或 24）；其他值一律回退为 3。
+CoA.WinterVeilGreench.IntervalHours = 3
+# DespawnMinutes：格林奇降落无人开打后，等待多少分钟离开。
+CoA.WinterVeilGreench.DespawnMinutes = 60
+# Arena：格林奇的降落坐标，格式「地图 x y z 朝向」（冬泉谷 凯尔瑟利尔湖）。
+CoA.WinterVeilGreench.Arena = "1 6514.18 -3990.95 658.42 1.38"
+# GreatfatherWinter：圣诞老人站立的位置，格式「x y z 朝向」。
+CoA.WinterVeilGreench.GreatfatherWinter = "6523.51 -3943.39 658.56 4.47"
+# GiftPeriodDays：礼物重置周期（天）；每个角色每周期可领一次礼物。
+CoA.WinterVeilGreench.GiftPeriodDays = 2
+# GiftPeriodStart：首个礼物周期的起始日，格式「年 月 日」（服务器时间，从午夜起算）。
+CoA.WinterVeilGreench.GiftPeriodStart = "2026 12 15"
+# ClearRadius：格林奇在场时，清除竞技场周围多少码内没有 NPC 标记（非商人、任务发布者、
+# 飞行管理员）的野生生物。0 表示不清除。
+CoA.WinterVeilGreench.ClearRadius = 50
+# ClearRespawnMinutes：格林奇离开（被击败、死亡或自行离开）后多少分钟这些生物重新刷新。
+CoA.WinterVeilGreench.ClearRespawnMinutes = 5
 #End By leewheel
