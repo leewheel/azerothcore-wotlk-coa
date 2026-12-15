@@ -405,11 +405,15 @@ public:
         uint32 const phase = boss && boss->AI() ? boss->AI()->GetData(DATA_PHASE) : PHASE_DONE;
         if (phase == PHASE_PATROL || phase == PHASE_DONE)
         {
-            handler->SendErrorMessage("No Greench is in a fight.");
+            //By leewheel 20261215 合并上游后汉化玩家可见提示
+            handler->SendErrorMessage("当前没有正在战斗中的绿皮怪。");
+            //End By leewheel
             return false;
         }
         boss->AI()->DoAction(ACTION_FORCE_SURRENDER);
-        handler->SendSysMessage("The Greench surrenders.");
+        //By leewheel 20261215 合并上游后汉化玩家可见提示
+        handler->SendSysMessage("绿皮怪投降了。");
+        //End By leewheel
         return true;
     }
 
