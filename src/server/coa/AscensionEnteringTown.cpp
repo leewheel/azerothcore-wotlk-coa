@@ -25,7 +25,8 @@ enum EnteringTownSpells : uint32
 };
 
 constexpr int32 EnteringTownDurationMs = 5000;
-constexpr char const* PvPToggledOffMessage = "PvP combat toggled off";
+//By leewheel 20261215 玩家可见提示汉化（上游原文 "PvP combat toggled off"）
+constexpr char const* PvPToggledOffMessage = "已关闭 PvP 战斗状态。";
 constexpr char const* SafeTownKey = "ascension_entering_town_safe";
 constexpr char const* CurrentTownKey = "ascension_entering_town_current";
 constexpr char const* PendingHitKey = "ascension_entering_town_pending_hit";

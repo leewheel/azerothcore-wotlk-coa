@@ -487,7 +487,8 @@ public:
             return true;
         if (player->HasItemCount(ITEM_CANDY_CANE_LASSO, 1, true))
         {
-            ChatHandler(player->GetSession()).SendSysMessage("Your Candy Cane Lasso is in your bank. Take it out to free the reindeer.");
+            //By leewheel 20261215 玩家可见提示汉化（上游原文 "Your Candy Cane Lasso is in your bank. Take it out to free the reindeer."）
+            ChatHandler(player->GetSession()).SendSysMessage("你的拐杖糖套索在银行里，取出来才能解救驯鹿。");
             return true;
         }
         player->AddItem(ITEM_CANDY_CANE_LASSO, 1);

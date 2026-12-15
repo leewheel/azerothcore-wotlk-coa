@@ -36,10 +36,12 @@ bool IsStateAura(uint32 spellId)
 
 constexpr Milliseconds TeamBattleSettleDelay = 1s;
 
-constexpr char const* ManualPvPRefusedMessage = "You can't turn on PvP while in PvE Mode.";
+//By leewheel 20261215 玩家可见提示汉化（上游原文 "You can't turn on PvP while in PvE Mode."）
+constexpr char const* ManualPvPRefusedMessage = "PvE 模式下无法开启 PvP。";
 
+//By leewheel 20261215 玩家可见提示汉化（上游原文 "You can't heal or buff War Mode or High-Risk players in the open world while in PvE Mode."）
 constexpr char const* PveAssistRefusedMessage =
-    "You can't heal or buff War Mode or High-Risk players in the open world while in PvE Mode.";
+    "PvE 模式下无法在野外治疗或增益处于战争模式或高风险模式的玩家。";
 
 bool IsPveProtected(Player const* player)
 {

@@ -252,7 +252,8 @@ public:
         ClearGossipMenuFor(player);
         if (Creature* boss = Boss(creature))
             if (!boss->AI()->GetData(DATA_PULL_ALLOWED) && boss->AI()->GetData(DATA_PHASE) == PHASE_PATROL)
-                AddGossipItemFor(player, GOSSIP_ICON_CHAT, "We will bring him down, Greatfather. Leave him to us!", GOSSIP_SENDER_MAIN,
+                //By leewheel 20261215 玩家可见 gossip 选项汉化（上游原文 "We will bring him down, Greatfather. Leave him to us!"）
+                AddGossipItemFor(player, GOSSIP_ICON_CHAT, "我们会把他打下来，冬幕节爸爸。交给我们吧！", GOSSIP_SENDER_MAIN,
                     GOSSIP_ACTION_INFO_DEF + 1);
         SendGossipMenuFor(player, NPC_TEXT_GREATFATHER, creature->GetGUID());
         return true;

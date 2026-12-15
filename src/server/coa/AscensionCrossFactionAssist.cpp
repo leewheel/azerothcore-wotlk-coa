@@ -20,9 +20,9 @@ enum CrossFactionAssistSpells : uint32
     SPELL_PVE = 9931032
 };
 
+//By leewheel 20261215 玩家可见提示汉化（上游原文 "You can only heal or buff players of the other faction if you are both in PvE Mode, or both Mercenaries in the same group."）
 constexpr char const* CrossFactionAssistRefusedMessage =
-    "You can only heal or buff players of the other faction if you are both in PvE Mode, "
-    "or both Mercenaries in the same group.";
+    "只有双方都处于 PvE 模式，或同为同一队伍中的佣兵时，才能治疗或增益敌对阵营的玩家。";
 
 bool Both(Player const* first, Player const* second, uint32 spellId)
 {

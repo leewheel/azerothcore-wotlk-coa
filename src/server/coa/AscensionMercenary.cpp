@@ -32,7 +32,8 @@ enum MercenarySpells : uint32
 constexpr uint8 MERCENARY_MIN_LEVEL = 20;
 constexpr uint32 MERCENARY_FACTION_TEMPLATE = 1163;
 constexpr Milliseconds TEAM_BATTLE_RECHECK_DELAY = 1s;
-constexpr char const* MercenaryAssistRefusedMessage = "Mercenaries can only be healed or buffed by other Mercenaries.";
+//By leewheel 20261215 玩家可见提示汉化（上游原文 "Mercenaries can only be healed or buffed by other Mercenaries."）
+constexpr char const* MercenaryAssistRefusedMessage = "佣兵只能接受其他佣兵的治疗或增益。";
 thread_local Player const* standingDown = nullptr;
 
 bool IsPvPRuleset(Unit const* unit)

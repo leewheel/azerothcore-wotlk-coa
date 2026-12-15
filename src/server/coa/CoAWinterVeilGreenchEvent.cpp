@@ -50,9 +50,10 @@ std::string PinPayload(Settings const& settings, bool visible)
         return "{\"Apply\":false,\"ID\":\"winter-veil-greench\"}";
     uint32 const zone = sMapMgr->GetZoneId(PHASEMASK_NORMAL, WorldLocation(settings.arenaMap, settings.arenaX, settings.arenaY,
         settings.arenaZ));
+    //By leewheel 20261215 地图标记名称与说明汉化（玩家可见；JSON 键名保持英文协议不变，与鸦巢同法）
     return Acore::StringFormat(
-        "{{\"Apply\":true,\"ZoneId\":{},\"ID\":\"winter-veil-greench\",\"Name\":\"The Abominable Greench\","
-        "\"Description\":\"Winter Veil world boss: talk to Greatfather Winter, then knock the Greench out of the sky.\","
+        "{{\"Apply\":true,\"ZoneId\":{},\"ID\":\"winter-veil-greench\",\"Name\":\"可憎的绿皮怪\","
+        "\"Description\":\"冬幕节世界首领：先与冬幕节爸爸对话，再把绿皮怪从天上打下来。\","
         "\"X\":{:.4f},\"Y\":{:.4f},\"Z\":{:.4f},\"TextureId\":\"elementalstorm-boss-water\",\"Scale\":0.35,\"POIFlags\":{}}}",
         zone, settings.arenaX, settings.arenaY, settings.arenaZ, PIN_FLAGS);
 }
@@ -93,7 +94,8 @@ void BroadcastPin(bool visible)
 
 std::string WarningText(uint32 minutes)
 {
-    return Acore::StringFormat("Greatfather Winter's sleigh has been spotted over Winterspring! The Abominable Greench lands in {} minutes.",
+    //By leewheel 20261215 全服预警公告汉化（上游原文 "Greatfather Winter's sleigh has been spotted over Winterspring! The Abominable Greench lands in {} minutes."）
+    return Acore::StringFormat("冬幕节爸爸的雪橇在冬泉谷上空现身了！可憎的绿皮怪将在 {} 分钟后降临。",
         minutes);
 }
 
@@ -152,7 +154,8 @@ Creature* Land(Settings const& settings)
     if (winter->AI())
         winter->AI()->Talk(SAY_WINTER_ARRIVAL);
 
-    Announce("The Abominable Greench has landed in Winterspring!");
+    //By leewheel 20261215 全服公告汉化（上游原文 "The Abominable Greench has landed in Winterspring!"）
+    Announce("可憎的绿皮怪已经在冬泉谷降临了！");
     BroadcastPin(true);
     LOG_INFO("scripts", "The Abominable Greench landed at map {} ({}, {}, {}).", settings.arenaMap, settings.arenaX,
         settings.arenaY, settings.arenaZ);
@@ -274,19 +277,20 @@ public:
         return commandTable;
     }
 
+    //By leewheel 20261215 命令输出汉化（上游原文均为英文，占位符 {} 原样保留）
     static bool HandleStart(ChatHandler* handler)
     {
         if (FindActiveBoss())
         {
-            handler->SendSysMessage("The Greench is already in Winterspring.");
+            handler->SendSysMessage("绿皮怪已经在冬泉谷了。");
             return true;
         }
         if (!Land(LoadSettings()))
         {
-            handler->SendErrorMessage("The Greench could not land.");
+            handler->SendErrorMessage("绿皮怪未能降临。");
             return false;
         }
-        handler->SendSysMessage("The Greench has landed.");
+        handler->SendSysMessage("绿皮怪已经降临。");
         return true;
     }
 
@@ -295,15 +299,15 @@ public:
         Settings const settings = LoadSettings();
         std::time_t const now = std::time_t(GameTime::GetGameTime().count());
         std::time_t const slot = CoAGreench::NextSlot(now, settings.intervalHours);
-        handler->PSendSysMessage("Greench: {} | Winter Veil {} | next landing in {} minutes | minimum players {}.",
-            settings.enabled ? "enabled" : "disabled",
-            sGameEventMgr->IsActiveEvent(GAME_EVENT_WINTER_VEIL) ? "active" : "inactive",
+        handler->PSendSysMessage("绿皮怪：{} | 冬幕节{} | 下次降临还有 {} 分钟 | 最少玩家数 {}。",
+            settings.enabled ? "已启用" : "已停用",
+            sGameEventMgr->IsActiveEvent(GAME_EVENT_WINTER_VEIL) ? "进行中" : "未开启",
             uint32((slot - now + 59) / 60), settings.minPlayers);
         if (Creature* boss = FindActiveBoss())
-            handler->PSendSysMessage("Active Greench: phase {}, health {}/{} ({:.1f}%).", boss->AI()->GetData(DATA_PHASE),
+            handler->PSendSysMessage("当前绿皮怪：阶段 {}，生命 {}/{} ({:.1f}%)。", boss->AI()->GetData(DATA_PHASE),
                 boss->GetHealth(), boss->GetMaxHealth(), boss->GetHealthPct());
         else
-            handler->SendSysMessage("No Greench is active.");
+            handler->SendSysMessage("当前没有活跃的绿皮怪。");
         return true;
     }
 
@@ -312,18 +316,18 @@ public:
         Creature* boss = FindActiveBoss();
         if (!boss)
         {
-            handler->SendSysMessage("No Greench is active.");
+            handler->SendSysMessage("当前没有活跃的绿皮怪。");
             return true;
         }
         boss->AI()->DoAction(ACTION_DESPAWN);
-        handler->SendSysMessage("The Greench has left.");
+        handler->SendSysMessage("绿皮怪已经离开。");
         return true;
     }
 
     static bool HandleTuneMinPlayers(ChatHandler* handler, uint32 minPlayers)
     {
         MinPlayersOverride() = minPlayers;
-        handler->PSendSysMessage("Greench minimum players: {}.", LoadSettings().minPlayers);
+        handler->PSendSysMessage("绿皮怪最少玩家数：{}。", LoadSettings().minPlayers);
         return true;
     }
 
@@ -331,7 +335,7 @@ public:
     {
         pct = CoAGreench::ClampTunePct(pct);
         MeleeDamagePct() = pct;
-        handler->PSendSysMessage("Greench melee damage: {}%.", pct);
+        handler->PSendSysMessage("绿皮怪近战伤害：{}%。", pct);
         return true;
     }
 
@@ -339,14 +343,14 @@ public:
     {
         pct = CoAGreench::ClampTunePct(pct);
         SpellDamagePct() = pct;
-        handler->PSendSysMessage("Greench spell damage: {}%.", pct);
+        handler->PSendSysMessage("绿皮怪法术伤害：{}%。", pct);
         return true;
     }
 
     static bool HandleTuneRespawn(ChatHandler* handler, uint32 seconds)
     {
         ClearRespawnSecondsOverride() = seconds;
-        handler->PSendSysMessage("Creatures around the arena respawn {} seconds after the Greench is gone.",
+        handler->PSendSysMessage("绿皮怪消失后，场地周围的生物将在 {} 秒后刷新。",
             LoadSettings().clearRespawnSeconds);
         return true;
     }
@@ -359,10 +363,10 @@ public:
         boss->AI()->DoAction(ACTION_SWOOP_START);
         if (!boss->AI()->GetData(DATA_SWOOPING))
         {
-            handler->SendErrorMessage("The sleigh cannot swoop right now.");
+            handler->SendErrorMessage("雪橇现在无法俯冲。");
             return false;
         }
-        handler->SendSysMessage("The sleigh swoops low.");
+        handler->SendSysMessage("雪橇俯冲下来了。");
         return true;
     }
 
@@ -371,16 +375,16 @@ public:
         Creature* boss = FindActiveBoss();
         if (!boss || !boss->AI())
         {
-            handler->SendErrorMessage("No Greench is active.");
+            handler->SendErrorMessage("当前没有活跃的绿皮怪。");
             return false;
         }
         if (boss->AI()->GetData(DATA_PHASE) != PHASE_PATROL)
         {
-            handler->SendErrorMessage("The Greench can only be pulled while he circles the arena before the fight.");
+            handler->SendErrorMessage("只有在战斗开始前绿皮怪绕场盘旋时才能拉怪。");
             return false;
         }
         boss->AI()->DoAction(ACTION_ALLOW_PULL);
-        handler->SendSysMessage("The Greench can be pulled.");
+        handler->SendSysMessage("现在可以拉绿皮怪了。");
         return true;
     }
 
@@ -390,7 +394,7 @@ public:
         if (!boss)
             return false;
         boss->AI()->DoAction(ACTION_FORCE_CRASH);
-        handler->SendSysMessage("The sleigh crashes.");
+        handler->SendSysMessage("雪橇坠毁了。");
         return true;
     }
 
@@ -400,7 +404,7 @@ private:
         Creature* boss = FindActiveBoss();
         if (!boss || !boss->AI() || boss->AI()->GetData(DATA_PHASE) != PHASE_SLEIGH)
         {
-            handler->SendErrorMessage("The Greench is not in the air.");
+            handler->SendErrorMessage("绿皮怪现在不在空中。");
             return nullptr;
         }
         return boss;

@@ -71,7 +71,8 @@ void GiveOrMail(Player* player, uint32 itemId, uint32 count, CharacterDatabaseTr
     if (Item* item = Item::CreateItem(itemId, count, player))
     {
         item->SaveToDB(trans);
-        MailDraft("Greench's Returned Present", "Your bags were full, so Greatfather Winter sent your gift by mail.")
+        //By leewheel 20261215 玩家可见邮件标题与正文汉化（上游原文 "Greench's Returned Present" / "Your bags were full, so Greatfather Winter sent your gift by mail."）
+        MailDraft("绿皮怪归还的礼物", "你的背包已满，冬幕节爸爸已把你的礼物改由邮件寄送。")
             .AddItem(item)
             .SendMailTo(trans, MailReceiver(player), MailSender(MAIL_CREATURE, NPC_GREATFATHER_WINTER));
     }
