@@ -544,8 +544,14 @@ void WorldSession::HandleLogoutRequestOpcode(WorldPackets::Character::LogoutRequ
     if (ObjectGuid lguid = GetPlayer()->GetLootGUID())
         DoLootRelease(lguid);
 
-    bool instantLogout = (HasPermission(rbac::RBAC_PERM_INSTANT_LOGOUT)
+    //By leewheel 2026年12月15日
+    // GM 的「立即登出」改由 GM.InstantLogout 配置控制（默认关闭）。
+    // 休息状态/飞行中的秒退是正常游戏机制，不受此配置影响。
+    bool gmInstantLogout = sWorld->getBoolConfig(CONFIG_GM_INSTANT_LOGOUT)
+                           && HasPermission(rbac::RBAC_PERM_INSTANT_LOGOUT);
+    bool instantLogout = (gmInstantLogout
                           || (GetPlayer()->HasPlayerFlag(PLAYER_FLAGS_RESTING) && !GetPlayer()->IsInCombat())) || GetPlayer()->IsInFlight();
+    //End By leewheel
 
     bool preventAfkSanctuaryLogout = sWorld->getIntConfig(CONFIG_AFK_PREVENT_LOGOUT) == 1
                                      && GetPlayer()->isAFK() && sAreaTableStore.LookupEntry(GetPlayer()->GetAreaId())->IsSanctuary();

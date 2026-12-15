@@ -5294,3 +5294,12 @@ Social.AccountWideFriends = 0
 #          0 - (允许，按账号的 GM 等级权限正常判定)
 DisableGm.Command = 1
 
+# GM.InstantLogout //By leewheel 2026年12月15日
+#    说明: GM 账号是否具备「立即登出」（秒退，跳过登出倒计时确认框）。
+#          设为 0 时，GM 也要走正常登出倒计时（角色坐下 + 倒计时窗口）；
+#          设为 1 才恢复 GM 秒退。休息状态/飞行中的秒退是正常游戏机制，不受本项影响。
+#          修改后执行 .reload config 立即生效（无需重启）。
+#    默认: 0 - (GM 不具备秒退，走正常倒计时确认框)
+#          1 - (恢复 GM 秒退)
+GM.InstantLogout = 0
+

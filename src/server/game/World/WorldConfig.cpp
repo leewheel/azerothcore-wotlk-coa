@@ -820,4 +820,10 @@ void WorldConfig::BuildConfigCache()
     // （升级、加钱、加装备、传送等）；0 = 放行。控制台不受影响，玩家权限命令永不受影响。
     //End By leewheel
     SetConfigValue<bool>(CONFIG_DISABLE_GM_COMMAND, "DisableGm.Command", true, ConfigValueCache::Reloadable::Yes);
+
+    //By leewheel 2026年12月15日
+    // GM.InstantLogout：GM 是否具备「立即登出」（秒退，跳过登出倒计时确认框）。
+    // 默认 false = GM 也需要正常登出倒计时；设为 true 才恢复 GM 秒退。
+    //End By leewheel
+    SetConfigValue<bool>(CONFIG_GM_INSTANT_LOGOUT, "GM.InstantLogout", false, ConfigValueCache::Reloadable::Yes);
 }

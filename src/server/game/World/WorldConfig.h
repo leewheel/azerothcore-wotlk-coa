@@ -579,6 +579,11 @@ enum ServerConfigs
     //End By leewheel
     CONFIG_DISABLE_GM_COMMAND,
 
+    //By leewheel 2026年12月15日
+    // GM 是否具备「立即登出」（秒退，跳过登出倒计时确认框）。默认关闭。
+    //End By leewheel
+    CONFIG_GM_INSTANT_LOGOUT,
+
     MAX_NUM_SERVER_CONFIGS
 };
 
