@@ -1601,9 +1601,9 @@ CoA.Ping.MaxPointDistance = 300
 # GM 随时可用 .greench start 强制召唤。
 CoA.WinterVeilGreench.Enable = 1
 # BaseHealth：玩家数不超过 MinPlayers 时格林奇的生命值。
-CoA.WinterVeilGreench.BaseHealth = 33220000
+CoA.WinterVeilGreench.BaseHealth = 21177750
 # HealthPerExtraPlayer：超过 MinPlayers 后每多一名玩家增加的生命值。
-CoA.WinterVeilGreench.HealthPerExtraPlayer = 1993200
+CoA.WinterVeilGreench.HealthPerExtraPlayer = 1270665
 # MinPlayers：战斗按至少这么多玩家设计，生命值不会低于此下限。
 CoA.WinterVeilGreench.MinPlayers = 10
 # WarningMinutes：降落前多少分钟发出全服公告。
@@ -1621,9 +1621,15 @@ CoA.WinterVeilGreench.GreatfatherWinter = "6523.51 -3943.39 658.56 4.47"
 CoA.WinterVeilGreench.GiftPeriodDays = 2
 # GiftPeriodStart：首个礼物周期的起始日，格式「年 月 日」（服务器时间，从午夜起算）。
 CoA.WinterVeilGreench.GiftPeriodStart = "2026 12 15"
+# TreeDistance：竞技场中心到四棵冬幕节树的距离（码）。雪橇绕树外 8 码转圈，
+# 并在开怪前绕树外 25 码巡逻。
+CoA.WinterVeilGreench.TreeDistance = 50
+# ArenaRadius：以竞技场中心为圆心、计入竞技场的半径（码），至少比树再向外 10 码。
+# 格林奇被拉到距边界 5 码以内即重置；玩家最多可越过边界 45 码仍算在战斗中。
+CoA.WinterVeilGreench.ArenaRadius = 85
 # ClearRadius：格林奇在场时，清除竞技场周围多少码内没有 NPC 标记（非商人、任务发布者、
-# 飞行管理员）的野生生物。0 表示不清除。
-CoA.WinterVeilGreench.ClearRadius = 50
+# 飞行管理员）的野生生物；该值永不小于 ArenaRadius。0 表示不清除。
+CoA.WinterVeilGreench.ClearRadius = 100
 # ClearRespawnMinutes：格林奇离开（被击败、死亡或自行离开）后多少分钟这些生物重新刷新。
 CoA.WinterVeilGreench.ClearRespawnMinutes = 5
 #End By leewheel
