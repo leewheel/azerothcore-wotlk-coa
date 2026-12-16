@@ -5303,3 +5303,10 @@ DisableGm.Command = 1
 #          1 - (恢复 GM 秒退)
 GM.InstantLogout = 0
 
+#By leewheel 20261216 合并上游：经典地下城英雄模式额外首领技能，依赖客户端 Spell.dbc 补丁
+# CoA.Mythic.ExtraAbilities.Enable
+#    说明: 经典地下城的英雄模式是否启用额外首领技能（需要客户端 Spell.dbc 补丁配套）。
+#    默认: 0 - (关闭)
+#          1 - (开启)
+CoA.Mythic.ExtraAbilities.Enable = 0
+#End By leewheel
