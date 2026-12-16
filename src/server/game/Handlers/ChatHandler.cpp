@@ -628,6 +628,13 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
             break;
         case CHAT_MSG_AFK:
             {
+                //By leewheel 2026年12月16日
+                // 自动钓鱼期间禁止角色暂离：先问脚本是否能拦截这次暂离切换（AutoFish 会拦下客户端空闲自动发来的切换）。
+                // 原来这个钩子在切换之后才调用，拦不住；挪到前面，未拦截时仍走原来的切换逻辑。
+                if (!sScriptMgr->OnPlayerCanUseChat(sender, type, lang, msg))
+                    return;
+                //End By leewheel
+
                 if (!sender->IsInCombat())
                 {
                     if (sender->isAFK())                       // Already AFK
@@ -646,9 +653,6 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
 
                         sender->ToggleAFK();
                     }
-
-                    if (!sScriptMgr->OnPlayerCanUseChat(sender, type, lang, msg))
-                        return;
                 }
                 break;
             }
