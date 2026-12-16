@@ -806,7 +806,28 @@ void Channel::Say(ObjectGuid guid, std::string const& what, uint32 lang)
         ChatHandler::BuildChatPacket(data, CHAT_MSG_CHANNEL, Language(lang), guid, guid, what, 0, "", "", 0, false, _name);
     }
 
+    //By leewheel 2026年12月16日
+    // 频道发言者名字在客户端是按 GUID 从本地名字缓存里取的（3.3.5 的 CHAT_MSG_CHANNEL 包本身不带名字）。
+    // 机器人既不在玩家视野里、也不会出现在玩家登录时的名单/好友/公会等会触发客户端 CMSG_NAME_QUERY 的界面里，
+    // 客户端缓存里没有这个 GUID，渲染出来就只剩发言内容、没有名字（插件里显示为“Unknown”或空白的那类）。
+    // 这里在广播前把发言者的名字查询回应先推给频道里的真人成员（与 mod-cfbg、PlayerbotMgr 队伍面板同一做法），
+    // 客户端收到 SMSG_NAME_QUERY_RESPONSE 写入名字缓存后再处理紧跟的这条频道消息，名字就能正常显示。
+    // 只补发“回应”包、不修改消息本身，也不影响机器人或真人的其它频道/聊天流程。
+    if (guid)
+    {
+        for (auto const& member : playersStore)
+        {
+            Player* receiver = member.second.plrPtr;
+            if (!receiver || receiver == player || !receiver->GetSession() || receiver->GetSession()->IsBot())
+                continue;
+
+            receiver->GetSession()->SendNameQueryOpcode(guid);
+        }
+    }
+    //End By leewheel
+
     SendToAll(&data, pinfo.IsModerator() ? ObjectGuid::Empty : guid);
+
     if (player)
         sScriptMgr->OnPlayerAfterChat(player, CHAT_MSG_CHANNEL, lang, what, this);
 }
