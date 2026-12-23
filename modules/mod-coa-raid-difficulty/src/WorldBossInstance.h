@@ -147,7 +147,9 @@ namespace coa_world_boss_instance
             }
             if (!player->IsGameMaster() && !RaidRelease::IsRaidReleased(_config.bossMap, RaidRelease::ReleasedStage()))
             {
-                ChatHandler(player->GetSession()).SendNotification("{} is not available yet.", _config.boss);
+                //By leewheel 20261223 合并上游后汉化玩家可见提示
+                ChatHandler(player->GetSession()).SendNotification("{} 目前尚未开放。", _config.boss);
+                //End By leewheel
                 return true;
             }
             player->TeleportTo(_config.bossMap, _config.entrance.GetPositionX(), _config.entrance.GetPositionY(),

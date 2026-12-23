@@ -886,7 +886,9 @@ private:
             sleigh->AI()->DoAction(ACTION_FLY_AWAY);
         }
         _sleighGuid.Clear();
-        ChatHandler(nullptr).SendWorldText("The Abominable Greench has flown away from Winterspring!");
+        //By leewheel 20261223 合并上游后汉化全服公告
+        ChatHandler(nullptr).SendWorldText("可憎的格林奇已从冬泉谷飞走了！");
+        //End By leewheel
         DespawnAll();
     }
 

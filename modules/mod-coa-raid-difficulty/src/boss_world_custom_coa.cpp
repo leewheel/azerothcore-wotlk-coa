@@ -541,7 +541,9 @@ namespace
             }
             if (!player->IsGameMaster() && !RaidRelease::IsRaidReleased(SETIS_MAP, RaidRelease::ReleasedStage()))
             {
-                ChatHandler(player->GetSession()).SendNotification("Setis is not available yet.");
+                //By leewheel 20261223 合并上游后汉化玩家可见提示
+                ChatHandler(player->GetSession()).SendNotification("塞蒂斯目前尚未开放。");
+                //End By leewheel
                 return true;
             }
             player->TeleportTo(SETIS_MAP, SetisEntrance.GetPositionX(), SetisEntrance.GetPositionY(),
