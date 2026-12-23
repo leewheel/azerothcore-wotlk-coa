@@ -1,0 +1,59 @@
+###################################################################################################
+#  mod-worldserver-mcp —— worldserver 内置 MCP（Model Context Protocol）接口
+#
+#  给运行中的 worldserver 加一个仅监听本机回环地址的 HTTP 端点：
+#    POST http://127.0.0.1:18766/mcp    —— MCP Streamable HTTP（JSON-RPC 2.0）
+#    GET  http://127.0.0.1:18766/health —— 健康检查（只返回 ok/版本/运行时长/开关）
+#
+#  只读工具（默认可用）：server_status、players_online、player_detail、creature_lookup、
+#  gameobject_lookup、quest_lookup、item_lookup、sql_query（受 AllowSql 控制）、log_tail。
+#  写工具（需 WorldMcp.AllowWrite = 1）：broadcast、console_command（命令白名单）。
+#
+#  By leewheel 2026-12-23
+###################################################################################################
+
+[worldserver]
+
+#    WorldMcp.Enable
+#        说明：是否启动 worldserver MCP 接口。关闭后不监听任何端口。
+#        默认：1（开启）
+#              0（关闭）
+WorldMcp.Enable = 1
+
+#    WorldMcp.BindAddress
+#        说明：监听地址，默认只监听本机回环地址 127.0.0.1。
+#              除非有明确需要且已配置令牌，否则不要改成 0.0.0.0。
+WorldMcp.BindAddress = "127.0.0.1"
+
+#    WorldMcp.Port
+#        说明：监听端口。被占用时自动顺延尝试后续 15 个端口，实际端口写入 logs/world-mcp.json
+#              并打印到 Server.log（搜索「worldserver MCP 已启动」）。
+WorldMcp.Port = 18766
+
+#    WorldMcp.Token
+#        说明：访问令牌（可留空）。设置后所有 /mcp 请求必须带
+#              Authorization: Bearer <令牌> 或 X-Mcp-Token: <令牌>（或 ?token=<令牌>）。
+#              留空时只靠「仅监听本机」保护，不建议把 BindAddress 改成非回环地址。
+WorldMcp.Token = ""
+
+#    WorldMcp.AllowWrite
+#        说明：是否允许写操作工具（broadcast 全服公告、console_command 白名单命令：server info / saveall / reload config / announce / kick）。
+#              默认关闭；单机自用整合包可改为 1。
+#        默认：0（关闭）
+#              1（开启）
+WorldMcp.AllowWrite = 0
+
+#    WorldMcp.AllowSql
+#        说明：是否允许 sql_query 只读查询工具（仅 SELECT/SHOW/DESCRIBE/EXPLAIN/WITH，
+#              服务端会拒绝写入/管理关键字与多条语句）。默认开启。
+#        默认：1（开启）
+#              0（关闭）
+WorldMcp.AllowSql = 1
+
+#    WorldMcp.MaxSqlRows
+#        说明：sql_query 单次最多返回的行数上限（1..500，实际还会被工具参数 limit 限制到最大 200）。
+WorldMcp.MaxSqlRows = 100
+
+#    WorldMcp.MaxLogLines
+#        说明：log_tail 单次最多返回的行数上限（1..1000，工具参数 lines 最大 400）。
+WorldMcp.MaxLogLines = 400
