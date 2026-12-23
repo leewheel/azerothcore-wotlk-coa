@@ -99,7 +99,7 @@ void Greench::GrantRewards(Creature* boss, Participants const& participants)
         if (!player)
             continue;
 
-        if (!CoAGreench::IsEligible(player->GetLevel(), participants.HasDamaged(guid), player->GetZoneId()))
+        if (!CoAGreench::IsEligible(player->GetLevel(), participants.HasHelped(guid), player->GetZoneId()))
             continue;
         if (HasClaimed(player, period))
             continue;

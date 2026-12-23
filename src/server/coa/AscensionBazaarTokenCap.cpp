@@ -44,6 +44,24 @@ uint32 WindowSeconds()
     return std::max<uint32>(1, sConfigMgr->GetOption<uint32>("CoA.BazaarTokens.HourlyCap.WindowSeconds", 3600));
 }
 
+//By leewheel 20261223 合并上游：窗口时长文字中文化，配合动态窗口配置
+std::string WindowText(uint32 windowSeconds)
+{
+    if (windowSeconds == 1)
+        return "秒";
+    if (windowSeconds % 60)
+        return Acore::StringFormat("{} 秒", windowSeconds);
+    uint32 const minutes = windowSeconds / 60;
+    if (minutes == 60)
+        return "小时";
+    if (minutes == 1)
+        return "分钟";
+    if (minutes % 60)
+        return Acore::StringFormat("{} 分钟", minutes);
+    return Acore::StringFormat("{} 小时", minutes / 60);
+}
+//End By leewheel
+
 CharacterDatabasePreparedStatement* SelectWindow(uint32 accountId)
 {
     auto* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_BAZAAR_TOKEN_HOURLY_CAP);
@@ -172,9 +190,7 @@ uint32 AscensionBazaarTokenCap::ClaimForAccount(uint32 accountId, Player* player
     }
 
     if (notify)
-        ChatHandler(player->GetSession()).PSendSysMessage(
-            "你已达到每小时 {} 枚集市代币的上限。{} 分钟后可以再次获得集市代币。",
-            cap, std::max<uint32>(1, minutesLeft));
+        ChatHandler(player->GetSession()).SendSysMessage(LimitMessage(cap, WindowSeconds(), minutesLeft));
 
     if (player && (allowed || notify))
         SendClientState(player);
@@ -240,6 +256,15 @@ uint32 AscensionBazaarTokenCap::Give(Player* player, uint32 count)
     return count;
 }
 
+//By leewheel 20261223 合并上游：保留中文提示并吸收动态窗口文案
+std::string AscensionBazaarTokenCap::LimitMessage(uint32 cap, uint32 windowSeconds, uint32 minutesLeft)
+{
+    return Acore::StringFormat(
+        "你已达到每{} {} 枚集市代币的上限。{} 分钟后可以再次获得集市代币。",
+        WindowText(windowSeconds), cap, std::max<uint32>(1, minutesLeft));
+}
+//End By leewheel
+
 std::string AscensionBazaarTokenCap::Describe(uint32 accountId)
 {
     // 玩家可见文本中文化 //By leewheel 2026年11月06日
@@ -251,10 +276,13 @@ std::string AscensionBazaarTokenCap::Describe(uint32 accountId)
     std::unique_lock<std::mutex> guard(capLock);
     Window const& window = WindowRef(accountId, guard);
     if (Expired(window, now))
-        return Acore::StringFormat("本小时集市代币：0 / {}。本小时从下一次获得代币时开始计算。", cap);
+        //By leewheel 20261223 合并上游：中文文案 + 动态窗口时长
+        return Acore::StringFormat("每{}集市代币：0 / {}。计时从下一次获得代币时开始。",
+            WindowText(WindowSeconds()), cap);
 
-    return Acore::StringFormat("本小时集市代币：{} / {}。本小时还有 {} 分钟结束。",
-        std::min(window.earned, cap), cap, std::max<uint32>(1, MinutesLeft(window, now)));
+    return Acore::StringFormat("每{}集市代币：{} / {}。还有 {} 分钟结束。",
+        WindowText(WindowSeconds()), std::min(window.earned, cap), cap,
+        std::max<uint32>(1, MinutesLeft(window, now)));
     // End By leewheel
 }
 

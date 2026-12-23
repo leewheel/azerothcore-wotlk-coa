@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <vector>
 
 namespace AscensionNecromancer
 {
@@ -141,8 +142,6 @@ uint32 AttackSpell(uint32 entry)
         return 800609;
     case 50323:
         return 803406;
-    case 500484:
-        return 801513;
     default:
         return 0;
     }
@@ -186,7 +185,7 @@ bool Responds(uint32 entry, uint32 command)
     case 504907:
     case 504908:
     case 805871:
-        return !Stationary(entry) && entry != 523032;
+        return !Stationary(entry) && entry != 523032 && entry != 542065;
     default:
         return false;
     }
@@ -283,6 +282,39 @@ float HealthPerStamina(uint32 entry)
 {
     return entry == 50073 ? 5.0f : 10.0f;
 }
+float SpellPowerWeight(uint32 entry, uint8 cost)
+{
+    switch (entry)
+    {
+    case 542064:
+    case 500482:
+    case 500483:
+    case 500484:
+        return 0.0f;
+    case 503032:
+        return 0.55f;
+    case 503030:
+    case 503031:
+    case 50076:
+        return 1.0f;
+    case 51065:
+        return 1.45f;
+    case 50309:
+        return 1.5f;
+    case 50320:
+    case 51275:
+        return 1.9f;
+    case 50385:
+    case 50177:
+        return 2.15f;
+    default:
+        return float(std::max<uint8>(1, cost));
+    }
+}
+float AttackTimeModPct(float speed)
+{
+    return speed <= 1.0f ? (1.0f / speed - 1.0f) * 100.0f : -(speed - 1.0f) * 100.0f;
+}
 void Scale(Player* player, Creature* minion, uint8 cost, float& inheritedSpeed)
 {
     float weight = float(std::max<uint8>(1, cost));
@@ -310,7 +342,8 @@ void Scale(Player* player, Creature* minion, uint8 cost, float& inheritedSpeed)
     minion->SetPower(POWER_MANA, int32(manaFraction * minion->GetMaxPower(POWER_MANA)));
     float ap = (intellect + std::max(0.0f, spellPower)) * 0.4f * weight;
     if (AuraEffect* inherited = minion->GetAuraEffect(805015, EFFECT_1))
-        inherited->ChangeAmount(int32((intellect + std::max(0.0f, spellPower)) * 0.2f * weight));
+        inherited->ChangeAmount(
+            int32((intellect + std::max(0.0f, spellPower)) * 0.2f * SpellPowerWeight(minion->GetEntry(), cost)));
     minion->SetStatFlatModifier(UNIT_MOD_ATTACK_POWER, BASE_VALUE, ap);
     minion->SetStatFlatModifier(UNIT_MOD_ATTACK_POWER_RANGED, BASE_VALUE, ap);
     minion->SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, player->GetLevel() * weight);
@@ -332,10 +365,23 @@ void Scale(Player* player, Creature* minion, uint8 cost, float& inheritedSpeed)
                                     minion->GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_PCT) +
                                     minion->GetTotalAuraModifier(SPELL_AURA_MOD_SPELL_CRIT_CHANCE);
     float speed = std::max(0.1f, player->GetFloatValue(UNIT_MOD_CAST_SPEED));
-    minion->SetFloatValue(UNIT_MOD_CAST_SPEED, minion->GetFloatValue(UNIT_MOD_CAST_SPEED) * speed / inheritedSpeed);
-    inheritedSpeed = speed;
-    minion->SetAttackTime(BASE_ATTACK, uint32(2000 * speed));
-    minion->SetAttackTime(RANGED_ATTACK, uint32(2000 * speed));
+    if (speed != inheritedSpeed)
+    {
+        minion->SetFloatValue(UNIT_MOD_CAST_SPEED, minion->GetFloatValue(UNIT_MOD_CAST_SPEED) * speed / inheritedSpeed);
+        if (inheritedSpeed != 1.0f)
+        {
+            float oldMod = AttackTimeModPct(inheritedSpeed);
+            minion->ApplyAttackTimePercentMod(BASE_ATTACK, oldMod, false);
+            minion->ApplyAttackTimePercentMod(RANGED_ATTACK, oldMod, false);
+        }
+        if (speed != 1.0f)
+        {
+            float newMod = AttackTimeModPct(speed);
+            minion->ApplyAttackTimePercentMod(BASE_ATTACK, newMod, true);
+            minion->ApplyAttackTimePercentMod(RANGED_ATTACK, newMod, true);
+        }
+        inheritedSpeed = speed;
+    }
 }
 
 bool Summon(Player* player, uint32 spell, Unit* target, Position const& position, int32 duration)
@@ -498,6 +544,7 @@ class npc_ascension_necromancer : public ScriptedAI
     uint32 _command = 0;
     uint32 _spell = 0;
     uint8 _cost = 0;
+    uint8 _raises = 0;
     bool _exploded = false;
     bool _expelling = false;
     float _inheritedSpeed = 1.0f;
@@ -529,6 +576,12 @@ class npc_ascension_necromancer : public ScriptedAI
         me->SetCombatMovement(!Stationary(me->GetEntry()) && !Ranged(me->GetEntry()));
         State(player).minions.push_back({me->GetGUID(), _spell, _cost});
         me->AddAura(805015, me);
+        if (me->GetEntry() == 50115)
+        {
+            me->SetAttackTime(BASE_ATTACK, 3000);
+            me->SetAttackTime(OFF_ATTACK, 3000);
+            me->SetAttackTime(RANGED_ATTACK, 3000);
+        }
         Scale(player, me, _cost, _inheritedSpeed);
         me->SetHealth(me->GetMaxHealth());
         me->SetPower(POWER_MANA, me->GetMaxPower(POWER_MANA));
@@ -562,7 +615,7 @@ class npc_ascension_necromancer : public ScriptedAI
         if (me->GetEntry() == 50133 || me->GetEntry() == 50303)
             _events.ScheduleEvent(3, Milliseconds(sSpellMgr->GetSpellInfo(807640)->Effects[1].Amplitude));
         if (me->GetEntry() == 542064)
-            _events.ScheduleEvent(4, 2s);
+            _events.ScheduleEvent(4, 500ms);
         if (EmitsZombiePlague(me->GetEntry()))
             _events.ScheduleEvent(11, ZombiePlaguePeriod());
         if (me->GetEntry() == 50309)
@@ -753,21 +806,8 @@ class npc_ascension_necromancer : public ScriptedAI
                 Copy(me, target, 505225, mana);
             break;
         }
-        case 50309:
-            Cast(me, me, 801412);
-            break;
-        case 503030:
-        case 503031:
-        case 503032:
-            me->GetMotionMaster()->MoveCharge(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
-            Cast(me, me, 504022);
-            break;
         case 50067:
             Cast(me, target, 707598);
-            break;
-        case 50133:
-        case 50303:
-            Cast(me, target, 801518);
             break;
         case 50076:
             if (_command == 504319)
@@ -777,10 +817,6 @@ class npc_ascension_necromancer : public ScriptedAI
             Cast(me, target, 822074);
             break;
         default:
-            if (uint32 ability = AttackSpell(entry))
-                Cast(me, target, ability);
-            else
-                Cast(me, me, 504022);
             break;
         }
     }
@@ -917,10 +953,12 @@ class npc_ascension_necromancer : public ScriptedAI
                     Cast(me, me, 500585);
                 me->DespawnOrUnsummon(100ms);
             }
-            if (event == 4)
+            if (event == 4 && _raises < 5)
             {
+                ++_raises;
                 player->CastSpell(me->GetPositionX(), me->GetPositionY(), me->GetPositionZ(), 500365, true);
-                _events.ScheduleEvent(4, 3s);
+                if (_raises < 5)
+                    _events.ScheduleEvent(4, 5s);
             }
             if (event == 6 && !Pacified(player) && !me->HasUnitState(UNIT_STATE_CONTROLLED))
                 if (Unit* victim = ObjectAccessor::GetUnit(*me, _target))
@@ -1141,6 +1179,22 @@ class spell_ascension_necromancer_command_area : public SpellScript
         targets.push_back(focus);
     }
 
+    void ScaleAreaSplit()
+    {
+        uint32 const id = GetSpellInfo()->Id;
+        if (id != 505229 && id != 801411)
+            return;
+        size_t const count = GetSpell()->GetUniqueTargetInfo()->size();
+        int32 const damage = GetHitDamage();
+        if (!count || damage <= 0)
+            return;
+        float const targets = static_cast<float>(count);
+        float factor = (id == 505229 ? 2.0f : 1.0f) * (0.5f + 0.5f / targets);
+        if (count > 10)
+            factor *= 10.0f / targets;
+        SetHitDamage(static_cast<int32>(std::lround(static_cast<float>(damage) * factor)));
+    }
+
     void Reach0(std::list<WorldObject*>& targets) { Reach(targets, EFFECT_0); }
     void Reach1(std::list<WorldObject*>& targets) { Reach(targets, EFFECT_1); }
     void Reach2(std::list<WorldObject*>& targets) { Reach(targets, EFFECT_2); }
@@ -1169,6 +1223,8 @@ class spell_ascension_necromancer_command_area : public SpellScript
                     break;
             }
         }
+        if (m_scriptSpellId == 505229 || m_scriptSpellId == 801411)
+            OnHit += SpellHitFn(spell_ascension_necromancer_command_area::ScaleAreaSplit);
     }
 };
 

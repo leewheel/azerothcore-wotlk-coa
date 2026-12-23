@@ -15,6 +15,7 @@
 namespace
 {
 using namespace AscensionNecromancer;
+constexpr uint8 PLAGUE_HORDE_ROLL_EVENT = 15;
 bool Derived(SpellInfo const* info)
 {
     if (!info)
@@ -186,7 +187,9 @@ class aura_ascension_necromancer_event : public AuraScript
                 Cast(actor, target, 707284);
             if (!passiveMinionPulse && Chance(player, player->HasAura(707882) ? 707882 : 707001))
                 Cast(actor, target, 707002);
-            if (!passiveMinionPulse && MinionChance(player, actor, 802986))
+            bool const plagueHordeRoll = !passiveMinionPulse &&
+                (!event.GetProcSpell() || event.GetProcSpell()->TryMarkScriptEventHandled(PLAGUE_HORDE_ROLL_EVENT));
+            if (!passiveMinionPulse && plagueHordeRoll && MinionChance(player, actor, 802986))
             {
                 Cast(actor, actor, 807653);
                 Cast(actor, actor, 807765);
@@ -196,14 +199,19 @@ class aura_ascension_necromancer_event : public AuraScript
                 Copy(actor, target, 561318, uint64(damage) * std::max(0, Amount(561319)) / 100);
             //By leewheel 20261119 bug_137：天赋由「学会」授予时也认（个别途径只进法术书不落光环），
             // 否则这条减冷却永远不会触发 —— 这才是玩家「冷却照旧走满」的根因。
-            //By leewheel 20261215 合并上游：吸收上游同段的减冷却调用（Reduce 805029），
-            // 本地版本已含该逻辑，并额外补 HasSpell 判定与 ScheduleEvent 去重守门，保留本地实现。
+            //By leewheel 20261223 合并上游：保留 HasSpell 判定与 ScheduleEvent 去重守门，
+            // 吸收上游的 302597 触发几率判定与按攻击者 entry 给额外减冷却的实装口径。
             if ((player->HasAura(704721) || player->HasSpell(704721)) &&
                 (!info || (info->SchoolMask & (SPELL_SCHOOL_MASK_NORMAL | SPELL_SCHOOL_MASK_FROST))) &&
                 !State(player).cooldowns.HasTimeUntilEvent(704721))
             {
                 State(player).cooldowns.ScheduleEvent(704721, 1s);
-                Reduce(player, 805029, std::abs(Amount(302597)) + 1000 * Count(player, {50068, 50115}));
+                if (SpellInfo const* study = sSpellMgr->GetSpellInfo(302597);
+                    study && roll_chance_i(study->ProcChance))
+                {
+                    uint32 const bonus = (actor->GetEntry() == 50068 || actor->GetEntry() == 50115) ? 1000u : 0u;
+                    Reduce(player, 805029, std::abs(Amount(302597)) + bonus);
+                }
             }
             //End By leewheel
             if (Aura* diabolical = target->GetAura(707133, player->GetGUID()))

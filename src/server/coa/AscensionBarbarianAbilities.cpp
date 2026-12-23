@@ -232,6 +232,27 @@ class aura_ascension_barbarian_volley : public AuraScript
     }
 };
 
+class spell_ascension_barbarian_ancestral_whirl : public SpellScript
+{
+    PrepareSpellScript(spell_ascension_barbarian_ancestral_whirl);
+
+    void AddWeaponDamage(SpellEffIndex)
+    {
+        Unit* caster = GetCaster();
+        float const physicalMultiplier = caster->GetPctModifierValue(UNIT_MOD_DAMAGE_MAINHAND, TOTAL_PCT);
+        if (physicalMultiplier <= 0.0f)
+            return;
+        float const swing = float(caster->CalculateDamage(BASE_ATTACK, false, true));
+        SetEffectValue(GetEffectValue() + int32(std::lround(swing / physicalMultiplier)));
+    }
+
+    void Register() override
+    {
+        OnEffectLaunchTarget += SpellEffectFn(spell_ascension_barbarian_ancestral_whirl::AddWeaponDamage,
+            EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
 //By leewheel 2026年11月9日
 // Spite（281250）的后跳，实测客户端 Spell.dbc：Effect[0] = 138 = SPELL_EFFECT_LEAP_BACK
 // （MiscValue[0] = 250 → 水平 25 码，BasePoints[0] = 74 → 竖直 7.5 码，TargetA[0] = 1 施法者自己）；
@@ -275,5 +296,6 @@ void AddAscensionBarbarianAbilityScripts()
 {
     RegisterSpellScript(spell_ascension_barbarian_ability);
     RegisterSpellScript(aura_ascension_barbarian_volley);
+    RegisterSpellScript(spell_ascension_barbarian_ancestral_whirl);
     RegisterSpellScript(spell_ascension_hero_spite_leap_back);
 }

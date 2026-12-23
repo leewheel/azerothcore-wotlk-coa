@@ -1,5 +1,6 @@
 /* Copyright (C) 2016+ AzerothCore, GNU AGPL v3. */
-#include "ObjectAccessor.h"
+#include "AscensionBattlegroundCombat.h"
+#include "GameTime.h"
 #include "Player.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
@@ -12,7 +13,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <vector>
 
 namespace
 {
@@ -62,7 +62,10 @@ enum ChronomancerSecondarySpells : uint32
     SPELL_TEMPORAL_ANOMALY = 806315,
     SPELL_TEMPORAL_ANOMALY_HEAL = 807799,
     SPELL_INFINITE_SHIELD_HEAL = 520458,
+    SPELL_CHRONOMANCER_CLASS_TUNING = 887010,
+    SPELL_WAR_DRUMS_HEALING = 570759,
     SPELL_AEON_REND = 583248,
+    SPELL_PURE_CHAOS = 807569,
     SPELL_TIME_LOOP = 807571,
     SPELL_TIME_LOOP_SHARD = 807989,
     SPELL_CAVERNS_OF_TIME = 520166,
@@ -177,13 +180,18 @@ void BreakFate(Player* player, Unit* target, uint32 damage)
 
 void ReplicateShiftingChaos(Player* player, Unit* target, uint32 damage)
 {
-    AuraEffect const* chaos = player->GetAuraEffect(SPELL_SHIFTING_CHAOS, EFFECT_0);
+    AuraEffect* chaos = player->GetAuraEffect(SPELL_SHIFTING_CHAOS, EFFECT_0);
     if (!chaos || chaos->GetAmount() <= 0)
         return;
     uint64 amount = uint64(damage) * uint64(chaos->GetAmount()) / 100;
-    if (amount)
-        player->CastCustomSpell(SPELL_SHIFTING_CHAOS_BLAST, SPELLVALUE_BASE_POINT0,
-            int32(std::min<uint64>(amount, std::numeric_limits<int32>::max())), target, true, nullptr, chaos);
+    if (!amount)
+        return;
+    TimePoint const now = GameTime::SteadyNow();
+    if (chaos->GetBase()->IsProcOnCooldown(now))
+        return;
+    chaos->GetBase()->AddProcCooldown(now + Milliseconds(1000));
+    player->CastCustomSpell(SPELL_SHIFTING_CHAOS_BLAST, SPELLVALUE_BASE_POINT0,
+        int32(std::min<uint64>(amount, std::numeric_limits<int32>::max())), target, true, nullptr, chaos);
 }
 
 void ReplicateMeltReality(Player* player, Unit* target, uint32 damage)
@@ -198,37 +206,16 @@ void ReplicateMeltReality(Player* player, Unit* target, uint32 damage)
             int32(std::min<uint64>(amount, std::numeric_limits<int32>::max())), target, true);
 }
 
-class chronomancer_melt_periodic : public UnitScript
-{
-public:
-    chronomancer_melt_periodic() : UnitScript("chronomancer_melt_periodic", true,
-        {UNITHOOK_ON_PERIODIC_DAMAGE_RESULT}) { }
-
-    void OnPeriodicDamageResult(Unit* target, Unit* attacker, uint32 damage, SpellInfo const*) override
-    {
-        if (attacker || !target || !target->IsInWorld() || !damage)
-            return;
-        std::vector<ObjectGuid> owners;
-        for (auto const& pair : target->GetAppliedAuras())
-        {
-            Aura* aura = pair.second->GetBase();
-            if (sSpellMgr->GetFirstSpellInChain(aura->GetId()) == SPELL_MELT_REALITY &&
-                std::find(owners.begin(), owners.end(), aura->GetCasterGUID()) == owners.end())
-                owners.push_back(aura->GetCasterGUID());
-        }
-        for (ObjectGuid const& guid : owners)
-            ReplicateMeltReality(SecondaryChronomancer(ObjectAccessor::GetUnit(*target, guid)), target, damage);
-    }
-};
-
 class aura_ascension_melt_reality_replication : public AuraScript
 {
     PrepareAuraScript(aura_ascension_melt_reality_replication);
 
     bool CheckProc(ProcEventInfo& event)
     {
+        Unit* caster = GetCaster();
         DamageInfo const* damage = event.GetDamageInfo();
-        return !event.GetProcSpell() && damage && damage->GetDamage() && GetTarget()->IsInWorld();
+        return caster && event.GetActor() == caster && !event.GetProcSpell() && damage && damage->GetDamage() &&
+            GetTarget()->IsInWorld();
     }
 
     void Replicate(ProcEventInfo& event)
@@ -715,6 +702,7 @@ public:
             info->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
             info->AttributesEx4 |= SPELL_ATTR4_IGNORE_DAMAGE_TAKEN_MODIFIERS;
             info->AscensionInheritsResolvedAmount = true;
+            info->AscensionInheritsPowerScaling = true;
             info->Effects[EFFECT_0].BonusMultiplier = 0.0f;
         }
         if ((info->Id == SPELL_SHIFTING_CHAOS_BLAST || info->Id == SPELL_FATEBREAKER_DAMAGE) &&
@@ -724,6 +712,8 @@ public:
             info->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
             info->AttributesEx4 |= SPELL_ATTR4_IGNORE_DAMAGE_TAKEN_MODIFIERS;
             info->AscensionInheritsResolvedAmount = true;
+            if (info->Id == SPELL_SHIFTING_CHAOS_BLAST)
+                info->AscensionInheritsPowerScaling = true;
             info->Effects[EFFECT_0].BonusMultiplier = 0.0f;
         }
         if ((info->Id == SPELL_INFINITE_KEEPER || info->Id == SPELL_SHIFTING_CHAOS ||
@@ -765,6 +755,55 @@ public:
                     effect.ApplyAuraName = SPELL_AURA_DUMMY;
                     effect.TriggerSpell = 0;
                 }
+        if (info->Id == SPELL_RIPPLE_HEAL && info->SpellFamilyName == ChronomancerSpellFamily &&
+            info->Effects[EFFECT_0].Effect == SPELL_EFFECT_HEAL)
+            info->Effects[EFFECT_0].BonusMultiplier = (1.5f / 3.5f) * 1.88f;
+        if (info->Id == SPELL_INFINITE_SHIELD_HEAL && info->SpellFamilyName == ChronomancerSpellFamily)
+            info->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
+    }
+};
+
+class chronomancer_infinite_shield_heal : public AllSpellScript
+{
+public:
+    chronomancer_infinite_shield_heal() : AllSpellScript("chronomancer_infinite_shield_heal",
+        {ALLSPELLHOOK_ON_CALCULATED_TARGET}) { }
+
+    void OnSpellCalculatedTarget(Spell* spell, Unit* target, TargetInfo& hit) override
+    {
+        if (!target || hit.missCondition != SPELL_MISS_NONE || hit.damage > 0)
+            return;
+        SpellInfo const* info = spell->GetSpellInfo();
+        if (!info || info->Id != SPELL_INFINITE_SHIELD_HEAL ||
+            info->SpellFamilyName != ChronomancerSpellFamily)
+            return;
+        Unit* caster = spell->GetOriginalCaster() ? spell->GetOriginalCaster() : spell->GetCaster();
+        Player* player = caster ? caster->ToPlayer() : nullptr;
+        if (!player || player->getClass() != CLASS_CHRONOMANCER)
+            return;
+        int32 const base = std::max(0, info->Effects[EFFECT_0].CalcValue(player));
+        AscensionBattlegroundCombat::StatTermScope const scope(player, player, target, info, EFFECT_0);
+        AscensionBattlegroundCombat::StatTermReader const terms(player, info, EFFECT_0);
+        int32 const sp = std::max(0, terms.SpellPower(info->GetSchoolMask()));
+        float const levelPenalty = player->CalculateLevelPenalty(info);
+        int64 const bonus = int64(std::lround(double(sp) * 0.28 * double(levelPenalty)));
+        float doneMod = player->GetTotalAuraMultiplier(SPELL_AURA_MOD_HEALING_DONE_PERCENT,
+            [](AuraEffect const* aurEff) { return aurEff->GetId() != SPELL_CHRONOMANCER_CLASS_TUNING; });
+        if (AuraEffect const* drums = player->GetAuraEffect(SPELL_WAR_DRUMS_HEALING, EFFECT_0))
+            AddPct(doneMod, drums->GetAmount());
+        doneMod *= player->GetTotalAuraMultiplier(
+            SPELL_AURA_ASCENSION_MOD_HEALING_DONE_VERSUS_AURASTATE,
+            [target](AuraEffect const* aurEff)
+            {
+                return target->HasAuraState(AuraStateType(aurEff->GetMiscValue()));
+            });
+        double const raw = double(std::max<int64>(0, int64(base) + bonus)) * double(std::max(0.0f, doneMod));
+        uint32 const beforeTaken = uint32(std::clamp(int64(std::llround(raw)), int64(0),
+            int64(std::numeric_limits<int32>::max())));
+        uint32 const afterTaken = target->SpellHealingBonusTaken(player, info, beforeTaken, HEAL);
+        hit.damageBeforeTakenMods = -int32(std::min<uint32>(beforeTaken,
+            uint32(std::numeric_limits<int32>::max())));
+        hit.damage = -int32(std::min<uint32>(afterTaken, uint32(std::numeric_limits<int32>::max())));
     }
 };
 
@@ -783,22 +822,49 @@ class chronomancer_time_loop_lock : public AllSpellScript
 {
 public:
     chronomancer_time_loop_lock() : AllSpellScript("chronomancer_time_loop_lock",
-        {ALLSPELLHOOK_ON_SPELL_CHECK_CAST}) { }
+        {ALLSPELLHOOK_ON_SPELL_CHECK_CAST, ALLSPELLHOOK_ON_PREPARE}) { }
 
-    void OnSpellCheckCast(Spell* spell, bool, SpellCastResult& result) override
+    void OnSpellCheckCast(Spell* spell, bool strict, SpellCastResult& result) override
     {
         if (result != SPELL_CAST_OK)
             return;
-        Player* player = spell->GetCaster()->ToPlayer();
+        Player* player = spell->GetCaster() ? spell->GetCaster()->ToPlayer() : nullptr;
+        SpellInfo const* info = spell->GetSpellInfo();
+        if (!info)
+            return;
+        if (strict && player && info->Id == SPELL_TIME_LOOP)
+        {
+            if (SpellInfo const* triggeredBy = spell->GetTriggeredByAuraSpellInfo();
+                triggeredBy && triggeredBy->Id == SPELL_PURE_CHAOS)
+            {
+                Aura const* pureChaos = player->GetAura(SPELL_PURE_CHAOS);
+                if (ActiveTimeLoop(player, spell) ||
+                    (pureChaos && pureChaos->IsProcOnCooldown(GameTime::SteadyNow())))
+                    result = SPELL_FAILED_DONT_REPORT;
+                return;
+            }
+        }
         SpellInfo const* loop = player ? ActiveTimeLoop(player, spell) : nullptr;
         if (!loop)
             return;
-        SpellInfo const* info = spell->GetSpellInfo();
-        if (info->HasAttribute(SPELL_ATTR0_PASSIVE) || spell->HasTriggeredCastFlag(TRIGGERED_IGNORE_CASTER_AURASTATE) ||
-            spell->IsNextMeleeSwingSpell() ||
+        if (info->HasAttribute(SPELL_ATTR0_PASSIVE) ||
+            spell->HasTriggeredCastFlag(TRIGGERED_IGNORE_CASTER_AURASTATE) || spell->IsNextMeleeSwingSpell() ||
             info->IsAffected(loop->SpellFamilyName, loop->Effects[EFFECT_2].SpellClassMask))
             return;
         result = SPELL_FAILED_SPELL_IN_PROGRESS;
+    }
+
+    void OnSpellPrepare(Spell* spell, Unit* caster, SpellInfo const* info) override
+    {
+        Player* player = caster ? caster->ToPlayer() : nullptr;
+        if (!player || !info || info->Id != SPELL_TIME_LOOP)
+            return;
+        if (SpellInfo const* triggeredBy = spell->GetTriggeredByAuraSpellInfo();
+            triggeredBy && triggeredBy->Id == SPELL_PURE_CHAOS)
+        {
+            if (Aura* pureChaos = player->GetAura(SPELL_PURE_CHAOS))
+                pureChaos->AddProcCooldown(GameTime::SteadyNow() + Milliseconds(3000));
+        }
     }
 };
 
@@ -1008,10 +1074,10 @@ public:
 
 void AddSC_AscensionChronomancerSecondary()
 {
-    new chronomancer_melt_periodic();
     new chronomancer_secondary_casts();
     new chronomancer_secondary_hits();
     new chronomancer_secondary_metadata();
+    new chronomancer_infinite_shield_heal();
     new chronomancer_time_loop_lock();
     new chronomancer_time_loop_channel();
     new chronomancer_bronze_timeways();

@@ -511,11 +511,11 @@ public:
             return;
         State(player).event = true;
         if (creature->GetEntry() == 397771)
-            Copy(player, player, 680769, player->GetCreateHealth() / 20);
+            Cast(creature, player, 681275);
         if (Tentacle(creature->GetEntry()) && player->HasAura(706187))
             for (Unit* ally : Allies(player, creature, 40))
                 if (ally->HasAura(BlackBlood, player->GetGUID()))
-                    Copy(player, ally, 500773, CalculatePct(std::min(damage, victim->GetHealth()), Amount(706187)));
+                    Copy(creature, ally, 806767, CalculatePct(std::min(damage, victim->GetHealth()), Amount(706187)));
         if (Tentacle(creature->GetEntry()) && player->HasAura(520405))
             Reduce(player, 560321, std::abs(Amount(520872)));
         State(player).event = false;

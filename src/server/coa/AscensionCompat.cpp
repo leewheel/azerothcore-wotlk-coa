@@ -95,6 +95,7 @@
 #include "AscensionSpecialization.h"
 #include "AscensionSpellProgressionData.h"
 #include "AscensionTalentReplacementData.h"
+#include "AscensionTalentReset.h"
 #include "AscensionTrainerProficiency.h"
 #include "AscensionTaughtAbilityData.h"
 #include "AscensionPooledVitality.h"
@@ -1040,6 +1041,72 @@ public:
         bool echoesDirty = false;
         bool fistsDirty = false;
         bool primalistDirty = false;
+        bool actionButtonsDirty = false;
+    };
+
+    enum class RankGainSource : uint8
+    {
+        AutomaticProgression,
+        BookPurchase,
+        OwnedRankRestore,
+        DirectLearn
+    };
+
+    using RankReplacements = std::vector<std::pair<uint32, uint32>>;
+
+    class RankGainSourceScope
+    {
+    public:
+        RankGainSourceScope(Player const* player, RankGainSource source, RankReplacements* replacements = nullptr)
+            : _previous(Slot())
+        {
+            uint32 const scopedGuid = player->GetGUID().GetCounter();
+            bool const restoresOwnedRanks = source == RankGainSource::OwnedRankRestore ||
+                (_previous.guid == scopedGuid && _previous.restoresOwnedRanks);
+            if (!replacements && _previous.guid == scopedGuid)
+                replacements = _previous.replacements;
+            Slot() = { scopedGuid, source, restoresOwnedRanks, replacements };
+        }
+        ~RankGainSourceScope() { Slot() = _previous; }
+        RankGainSourceScope(RankGainSourceScope const&) = delete;
+        RankGainSourceScope& operator=(RankGainSourceScope const&) = delete;
+
+        static std::optional<RankGainSource> Current(Player const* player)
+        {
+            ScopedSource const& current = Slot();
+            if (!current.guid || current.guid != player->GetGUID().GetCounter())
+                return std::nullopt;
+            return current.source;
+        }
+
+        static bool RestoresOwnedRanks(Player const* player)
+        {
+            ScopedSource const& current = Slot();
+            return current.guid && current.guid == player->GetGUID().GetCounter() && current.restoresOwnedRanks;
+        }
+
+        static RankReplacements* Replacements(Player const* player)
+        {
+            ScopedSource const& current = Slot();
+            return current.guid == player->GetGUID().GetCounter() ? current.replacements : nullptr;
+        }
+
+    private:
+        struct ScopedSource
+        {
+            uint32 guid = 0;
+            RankGainSource source = RankGainSource::DirectLearn;
+            bool restoresOwnedRanks = false;
+            RankReplacements* replacements = nullptr;
+        };
+
+        static ScopedSource& Slot()
+        {
+            static thread_local ScopedSource slot;
+            return slot;
+        }
+
+        ScopedSource _previous;
     };
 
     struct DeferredSwitchCompletion
@@ -1119,6 +1186,7 @@ public:
       return 0;
 
     ProgressionBatchScope batch(*this, player, false);
+    RankGainSourceScope automaticProgressionSource(player, RankGainSource::AutomaticProgression);
     StorePurchasedRanks(player);
 
     uint32 const activeSpec = GetActiveSpecialization(player);
@@ -1155,7 +1223,8 @@ public:
           allowedBaselineSpells.contains(spellId) ||
           cls->baselineProficiencies.contains(spellId) ||
           cls->unresolvedTrainerSpells.contains(spellId) ||
-          allowedClassSpells.contains(spellId))
+          allowedClassSpells.contains(spellId) ||
+          IsAutoGrantedPvEInterruptSpell(player->getClass(), activeSpec, spellId))
         return true;
 
       uint32 const root = sSpellMgr->GetFirstSpellInChain(spellId);
@@ -1268,6 +1337,7 @@ public:
         }
 
     ReconcileRunemasterFists(player, activeSpec);
+    ReconcilePvEInterruptGrants(player, activeSpec);
     if (ActiveBatch* active = ActiveBatchFor(player))
       active->fistsDirty = false;
     learned += SynchronizeAutomaticTalents(player, activeSpec);
@@ -1424,6 +1494,8 @@ public:
         std::set<uint32> candidates;
         std::map<uint32, uint32> replacements;
         std::map<uint32, bool> clientSwap;
+        std::map<uint32, bool> keepsOriginalCast;
+        std::map<uint32, uint32> castAs;
         for (AscensionCompatData::TalentReplacement const* entry : cls->talentReplacements)
         {
             std::vector<uint32> reachedRanks;
@@ -1465,6 +1537,8 @@ public:
                     !player->IsTemporarySpellReplacementServerOnly(orig);
                 clientSwap[orig] = !singleAuraProc || index == 0 || alreadyClientSwapped ||
                     hasSpellOnActionBar(player, orig);
+                keepsOriginalCast[orig] = !entry->RedirectsOriginalCast;
+                castAs[orig] = keepsOriginalCast[orig] && !clientSwap[orig] ? activeOriginals.front() : 0;
             }
         }
 
@@ -1577,7 +1651,8 @@ public:
         std::vector<Player::TemporarySpellReplacementChange> applyBatch;
         applyBatch.reserve(byRank.size());
         for (auto const& [id, replacement] : byRank)
-            applyBatch.push_back({ id, replacement, true, replacement ? clientSwap[id] : true });
+            applyBatch.push_back({ id, replacement, !replacement || !keepsOriginalCast[id],
+                replacement ? clientSwap[id] : true, replacement ? castAs[id] : 0 });
         player->SetTemporarySpellReplacements(applyBatch);
 
         if (!hasHigherRankToRemove)
@@ -1968,7 +2043,10 @@ public:
         stored && stored->size() > 1 && (*stored)[0].value && (*stored)[1].value != player->getClass())
       ClearSlots(player);
     player->learnSpell(AscensionWildcard::SPECIALIZATION_SWAP_SPELLS[0]);
-    SynchronizeProgression(player);
+    {
+      RankGainSourceScope loginRestore(player, RankGainSource::OwnedRankRestore);
+      SynchronizeProgression(player);
+    }
     SynchronizeProficiencies(player);
     RepairStarterKit(player, false);
     QueueCharacterAdvancementState(player);
@@ -2073,8 +2151,38 @@ public:
             slot.ClassId == player->getClass();
     }
 
+    static bool IsAutoGrantedPvEInterruptSpell(uint8 classId, uint32 specializationId, uint32 spellId)
+    {
+        switch (classId)
+        {
+            case CLASS_STARCALLER:
+                return spellId == 805432 &&
+                    (specializationId == 43 || specializationId == 44 || specializationId == 100);
+            case CLASS_WILDWALKER:
+                return spellId == 500615 && (specializationId == 58 || specializationId == 60);
+            case CLASS_SON_OF_ARUGAL:
+                return spellId == 806099 &&
+                    (specializationId == 25 || specializationId == 27 || specializationId == 99);
+            default:
+                return false;
+        }
+    }
+
+    static bool IsAutoGrantedPvEInterruptEntry(Player const* player, uint32 entryId)
+    {
+        if (!player)
+            return false;
+        uint32 const activeSpec = Instance().GetActiveSpecialization(player);
+        return (player->getClass() == CLASS_WILDWALKER && entryId == 6267 &&
+                (activeSpec == 58 || activeSpec == 60)) ||
+            (player->getClass() == CLASS_SON_OF_ARUGAL && entryId == 29628 &&
+                (activeSpec == 25 || activeSpec == 27 || activeSpec == 99));
+    }
+
     static uint32 KnownRank(Player const* player, AscensionCompatData::CoATalentEntry const& entry)
     {
+        if (IsAutoGrantedPvEInterruptEntry(player, entry.EntryId))
+            return 0;
         uint32 const learned = AscensionCoATalentState::KnownRank(entry, SpellbookOf(player));
         if (!learned || !SharedPaidEntries().contains(entry.EntryId))
             return learned;
@@ -2506,12 +2614,16 @@ public:
     ProgressionBatchScope batch(*this, player, true);
     uint32 removed = 0;
     for (AscensionCompatData::CoATalentEntry const* entry : cls->paidTalents)
+    {
+      if (IsAutoGrantedPvEInterruptEntry(player, entry->EntryId))
+        continue;
       for (uint32 spellId : entry->SpellIds)
         if (spellId && player->HasSpell(spellId))
         {
           player->removeSpell(spellId, SPEC_MASK_ALL, false);
           ++removed;
         }
+    }
 
     RemoveOrphanedAutomaticTalents(player, GetActiveSpecialization(player));
     batch.Flush();
@@ -2836,6 +2948,9 @@ public:
 
     bool const activeSpecMissing = !activeSpecialization;
     DeferredSwitchCompletion deferredCompletion;
+    std::optional<RankGainSourceScope> switchRestore;
+    if (switching)
+      switchRestore.emplace(player, RankGainSource::OwnedRankRestore);
     std::optional<Player::ActionButtonsBatchScope> actionBarBatch;
     if (switching && activeSpecialization &&
         SpecializationSwitchRefusal(player, activeSpecialization, targetSpec).empty())
@@ -3113,23 +3228,26 @@ public:
     return (slot ? SlotSetting(slot) + ".bar." : "core.ascension_bar.") + std::to_string(specializationId);
   }
 
-  static std::vector<std::pair<uint8, uint32>> StoredBar(Player const* player, uint32 specializationId)
+  static std::vector<AscensionCoATalentState::SavedActionButton> StoredBar(Player const* player, uint32 specializationId)
   {
-    std::vector<std::pair<uint8, uint32>> bar;
+    std::vector<AscensionCoATalentState::SavedActionButton> bar;
     PlayerSettingVector const* values = player->FindPlayerSettings(BarSetting(player, specializationId));
     if (!values || values->empty())
       return bar;
 
     std::size_t const count = std::min<std::size_t>((*values)[0].value, (values->size() - 1) / 2);
     for (std::size_t index = 0; index < count; ++index)
-      if (uint32 const button = (*values)[2 * index + 1].value; button < MAX_ACTION_BUTTONS)
-        if (uint32 const spell = (*values)[2 * index + 2].value)
-          bar.emplace_back(uint8(button), spell);
+    {
+      auto const button = AscensionCoATalentState::SavedActionButton::FromRecord(
+          (*values)[2 * index + 1].value, (*values)[2 * index + 2].value);
+      if (button.Button < MAX_ACTION_BUTTONS && button.Action)
+        bar.push_back(button);
+    }
     return bar;
   }
 
   static void StoreBar(Player* player, uint32 specializationId,
-                       std::vector<std::pair<uint8, uint32>> const& bar)
+                       std::vector<AscensionCoATalentState::SavedActionButton> const& bar)
   {
     std::string const setting = BarSetting(player, specializationId);
     std::size_t previous = 0;
@@ -3139,8 +3257,8 @@ public:
     player->UpdatePlayerSetting(setting, 0, uint32(bar.size()));
     for (std::size_t index = 0; index < bar.size(); ++index)
     {
-      player->UpdatePlayerSetting(setting, uint32(2 * index + 1), bar[index].first);
-      player->UpdatePlayerSetting(setting, uint32(2 * index + 2), bar[index].second);
+      player->UpdatePlayerSetting(setting, uint32(2 * index + 1), bar[index].StoredButton());
+      player->UpdatePlayerSetting(setting, uint32(2 * index + 2), bar[index].Action);
     }
     for (std::size_t index = 2 * bar.size() + 1; index < previous; ++index)
       player->UpdatePlayerSetting(setting, uint32(index), 0);
@@ -3149,7 +3267,8 @@ public:
   static void RememberBarButtons(Player* player, uint32 specializationId,
                                  std::unordered_set<uint32> const& spells)
   {
-    std::vector<std::pair<uint8, uint32>> bar;
+    auto const previousBar = StoredBar(player, specializationId);
+    std::vector<AscensionCoATalentState::SavedActionButton> bar;
     for (uint8 button = 0; button < MAX_ACTION_BUTTONS; ++button)
     {
       ActionButton const* action = player->GetActionButton(button);
@@ -3157,26 +3276,46 @@ public:
         continue;
 
       uint32 const saved = player->GetSavedActionButtonSpell(action->GetAction());
-      if (!spells.contains(action->GetAction()) && !spells.contains(saved))
+      auto const prior = std::find_if(previousBar.begin(), previousBar.end(), [button, saved](auto const& binding)
+      {
+        return binding.Button == button && binding.Action == saved && binding.PreviousRank;
+      });
+      if (!spells.contains(action->GetAction()) && !spells.contains(saved) &&
+          (prior == previousBar.end() || !spells.contains(sSpellMgr->GetFirstSpellInChain(prior->PreviousRank))))
         continue;
 
-      bar.emplace_back(button, saved);
+      if (prior != previousBar.end())
+        bar.push_back(*prior);
+      else
+        bar.emplace_back(button, saved);
       player->removeActionButton(button);
     }
     StoreBar(player, specializationId, bar);
+  }
+
+  static uint32 ResolveSavedBarSpell(Player* player, uint32 preferredRank, uint32 previousRank)
+  {
+    auto resolve = [player](uint32 spell)
+    {
+      sScriptMgr->OnPlayerNormalizeActionButtonSpell(player, spell, true);
+      return player->ResolveActiveActionButtonSpell(spell);
+    };
+
+    uint32 spell = resolve(preferredRank);
+    for (uint32 rank = previousRank; rank && !player->HasSpell(spell); rank = sSpellMgr->GetPrevSpellInChain(rank))
+      spell = resolve(rank);
+    return spell;
   }
 
   static void RestoreBarButtons(Player* player, uint32 specializationId, uint32 previousSpecialization)
   {
     uint32 const source = player->FindPlayerSettings(BarSetting(player, specializationId))
         ? specializationId : previousSpecialization;
-    for (auto const& [button, storedSpell] : StoredBar(player, source))
+    for (auto const& button : StoredBar(player, source))
     {
-      uint32 spell = storedSpell;
-      sScriptMgr->OnPlayerNormalizeActionButtonSpell(player, spell, true);
-      spell = player->ResolveActiveActionButtonSpell(spell);
-      if (player->HasSpell(spell) && !player->GetActionButton(button))
-        player->addActionButton(button, spell, ACTION_BUTTON_SPELL);
+      uint32 const spell = ResolveSavedBarSpell(player, button.Action, button.PreviousRank);
+      if (player->HasSpell(spell) && !player->GetActionButton(uint8(button.Button)))
+        player->addActionButton(uint8(button.Button), spell, ACTION_BUTTON_SPELL);
     }
 
     player->SendInitialActionButtons();
@@ -3352,6 +3491,7 @@ public:
       }
 
     bool const nestedBatch = IsBatchActiveFor(player);
+    RankGainSourceScope specializationRestore(player, RankGainSource::OwnedRankRestore);
     if (!previousSpecialization || previousSpecialization == specializationId)
     {
       if (!previousSpecialization && restoreStoredBuild)
@@ -3413,6 +3553,7 @@ public:
       for (uint32 spellId : entry->SpellIds)
       {
         if (!spellId || (keepSpells && keepSpells->contains(spellId)) ||
+            IsAutoGrantedPvEInterruptSpell(player->getClass(), specializationId, spellId) ||
             !visitedSpellIds.insert(spellId).second ||
             !player->HasSpell(spellId))
           continue;
@@ -3454,6 +3595,15 @@ public:
     return true;
   }
 
+    static bool ReadSlot(Player const* player, PlayerSettingVector const& stored,
+        AscensionCoATalentState::SpecializationSlot& slot)
+    {
+        std::vector<uint32> values;
+        for (auto const& setting : stored)
+            values.push_back(setting.value);
+        return AscensionCoATalentState::ParseSpecializationSlot(values, slot) && slot.ClassId == player->getClass();
+    }
+
     static AscensionCoATalentState::SpecializationSlot LiveSlot(Player* player, uint32 specializationId)
     {
         AscensionCoATalentState::SpecializationSlot slot;
@@ -3476,6 +3626,16 @@ public:
                 if (uint32 const deferred = player->GetDeferredActionButtonPacked(button))
                     slot.Actions.emplace_back(button, deferred);
         }
+        AscensionCoATalentState::SpecializationSlot stored;
+        if (auto const* settings = player->FindPlayerSettings(SlotSetting(ActiveSlot(player)));
+            settings && ReadSlot(player, *settings, stored))
+            for (auto& button : slot.Actions)
+                for (auto const& prior : stored.Actions)
+                    if (prior.Button == button.Button && prior.Action == button.Action)
+                    {
+                        button.PreviousRank = prior.PreviousRank;
+                        break;
+                    }
         return slot;
     }
 
@@ -3493,6 +3653,221 @@ public:
     {
         if (IsAscensionCustomClass(player) && !AscensionWildcard::IsWildcardHero(player))
             StoreSlot(player, ActiveSlot(player), LiveSlot(player, GetActiveSpecialization(player)));
+    }
+
+    static constexpr bool GainedRankRewritesStoredSlotBars = true;
+
+    static bool RankGainMovesActionButtons(RankGainSource source)
+    {
+        switch (source)
+        {
+            case RankGainSource::AutomaticProgression:
+            case RankGainSource::BookPurchase:
+                return true;
+            case RankGainSource::OwnedRankRestore:
+            case RankGainSource::DirectLearn:
+                return false;
+        }
+        return false;
+    }
+
+    static bool HoldsActionButtons(Player const* player)
+    {
+        return IsAscensionCustomClass(player) && !AscensionWildcard::IsWildcardHero(player);
+    }
+
+    static bool IsOwnedRank(Player const* player, uint32 rank)
+    {
+        return StoredPurchasedRanks(player).contains(rank);
+    }
+
+    static RankGainSource SourceOfLearnedRank(Player const* player, uint32 rank)
+    {
+        std::optional<RankGainSource> const scoped = RankGainSourceScope::Current(player);
+        if (!scoped)
+            return RankGainSource::DirectLearn;
+        if (RankGainSourceScope::RestoresOwnedRanks(player) && IsOwnedRank(player, rank))
+            return RankGainSource::OwnedRankRestore;
+        return *scoped;
+    }
+
+    static bool IsButtonOnRank(uint32 type, uint32 action, uint32 rank)
+    {
+        return type == ACTION_BUTTON_SPELL && action == rank;
+    }
+
+    static bool IsProgressionRank(uint32 spellId)
+    {
+        return GetProgressionTables().rankRequiredLevelBySpell.contains(spellId);
+    }
+
+    static uint32 HighestKnownLowerRank(Player const* player, uint32 rank)
+    {
+        for (uint32 lower = sSpellMgr->GetPrevSpellInChain(rank); lower; lower = sSpellMgr->GetPrevSpellInChain(lower))
+            if (player->HasSpell(lower))
+                return lower;
+        return 0;
+    }
+
+    static bool KnowsHigherRank(Player const* player, uint32 rank)
+    {
+        for (uint32 higher = sSpellMgr->GetNextSpellInChain(rank); higher;
+             higher = sSpellMgr->GetNextSpellInChain(higher))
+            if (player->HasSpell(higher))
+                return true;
+        return false;
+    }
+
+    static bool MoveSlotButtons(AscensionCoATalentState::SpecializationSlot& slot, uint32 previousRank,
+        uint32 gainedRank)
+    {
+        bool moved = false;
+        for (auto& button : slot.Actions)
+            if (IsButtonOnRank(ACTION_BUTTON_TYPE(button.Action), ACTION_BUTTON_ACTION(button.Action), previousRank))
+            {
+                button.Action = gainedRank;
+                button.PreviousRank = previousRank;
+                moved = true;
+            }
+        return moved;
+    }
+
+    static void MoveStoredSlotRecordButtons(Player* player, uint32 slotIndex, uint32 previousRank, uint32 gainedRank)
+    {
+        auto const* stored = player->FindPlayerSettings(SlotSetting(slotIndex));
+        if (!stored || stored->empty() || !(*stored)[0].value)
+            return;
+
+        AscensionCoATalentState::SpecializationSlot slot;
+        if (!ReadSlot(player, *stored, slot))
+            return;
+
+        if (MoveSlotButtons(slot, previousRank, gainedRank))
+            StoreSlot(player, slotIndex, slot);
+    }
+
+    static void MoveStoredSpecializationBarButtons(Player* player, std::string const& setting, uint32 previousRank,
+        uint32 gainedRank)
+    {
+        PlayerSettingVector const* values = player->FindPlayerSettings(setting);
+        if (!values || values->empty())
+            return;
+
+        std::size_t const count = std::min<std::size_t>((*values)[0].value, (values->size() - 1) / 2);
+        for (std::size_t index = 0; index < count; ++index)
+        {
+            uint32 const buttonIndex = uint32(2 * index + 1);
+            auto button = AscensionCoATalentState::SavedActionButton::FromRecord(
+                (*values)[buttonIndex].value, (*values)[buttonIndex + 1].value);
+            if (button.Action != previousRank)
+                continue;
+
+            button.PreviousRank = previousRank;
+            player->UpdatePlayerSetting(setting, buttonIndex, button.StoredButton());
+            player->UpdatePlayerSetting(setting, buttonIndex + 1, gainedRank);
+        }
+    }
+
+    static void MoveStoredBarButtons(Player* player, uint32 previousRank, uint32 gainedRank)
+    {
+        std::unordered_set<uint32> trees = { 0 };
+        for (auto const& entry : AscensionCompatData::CoATalentEntries)
+            if (entry.ClassId == player->getClass())
+                trees.insert(entry.SpecId);
+        uint32 const activeSlot = ActiveSlot(player);
+        for (uint32 slot = 0; slot < AscensionWildcard::SPECIALIZATION_COUNT; ++slot)
+        {
+            if (slot != activeSlot)
+                MoveStoredSlotRecordButtons(player, slot, previousRank, gainedRank);
+            std::string const prefix = slot ? SlotSetting(slot) + ".bar." : "core.ascension_bar.";
+            for (uint32 tree : trees)
+                MoveStoredSpecializationBarButtons(player, prefix + std::to_string(tree), previousRank, gainedRank);
+        }
+    }
+
+    static bool MoveActionButtonsToGainedRank(Player* player, uint32 gainedRank)
+    {
+        if (!IsProgressionRank(gainedRank) || !player->HasActiveSpell(gainedRank) ||
+            KnowsHigherRank(player, gainedRank))
+            return false;
+
+        uint32 const previousRank = HighestKnownLowerRank(player, gainedRank);
+        if (!previousRank || !player->HasActiveSpell(previousRank))
+            return false;
+
+        if (RankReplacements* replacements = RankGainSourceScope::Replacements(player))
+            replacements->emplace_back(previousRank, gainedRank);
+
+        bool liveBarChanged = false;
+        for (uint8 button = 0; button < MAX_ACTION_BUTTONS; ++button)
+        {
+            ActionButton const* action = player->GetActionButton(button);
+            if (action && IsButtonOnRank(action->GetType(), action->GetAction(), previousRank))
+                liveBarChanged = player->addActionButton(button, gainedRank, ACTION_BUTTON_SPELL) != nullptr ||
+                    liveBarChanged;
+        }
+
+        if constexpr (GainedRankRewritesStoredSlotBars)
+            MoveStoredBarButtons(player, previousRank, gainedRank);
+
+        return liveBarChanged;
+    }
+
+    void ApplyRankGain(Player* player, uint32 gainedRank, RankGainSource source)
+    {
+        if (!HoldsActionButtons(player) || !RankGainMovesActionButtons(source) ||
+            !MoveActionButtonsToGainedRank(player, gainedRank))
+            return;
+
+        if (ActiveBatch* batch = ActiveBatchFor(player))
+            batch->actionButtonsDirty = true;
+        else if (player->IsInWorld())
+            player->SendActionButtons(1);
+    }
+
+    void OnRankLearned(Player* player, uint32 gainedRank)
+    {
+        if (!HoldsActionButtons(player) || !IsProgressionRank(gainedRank))
+            return;
+
+        RankGainSource const source = SourceOfLearnedRank(player, gainedRank);
+        if (source != RankGainSource::DirectLearn)
+        {
+            ApplyRankGain(player, gainedRank, source);
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(_stateLock);
+            _unclaimedRankGains[player->GetGUID().GetCounter()].insert(gainedRank);
+        }
+        player->m_Events.AddEventAtOffset([guid = player->GetGUID(), gainedRank]()
+        {
+            Player* current = ObjectAccessor::FindConnectedPlayer(guid);
+            if (!current)
+                return;
+
+            AscensionClassService& service = Instance();
+            if (service.TakeUnclaimedRankGain(current, gainedRank))
+                service.ApplyRankGain(current, gainedRank, RankGainSource::DirectLearn);
+        }, 1ms);
+    }
+
+    void OnRankPurchased(Player* player, uint32 purchasedRank)
+    {
+        if (TakeUnclaimedRankGain(player, purchasedRank))
+            ApplyRankGain(player, purchasedRank, RankGainSource::BookPurchase);
+    }
+
+    bool TakeUnclaimedRankGain(Player const* player, uint32 rank)
+    {
+        std::lock_guard<std::mutex> lock(_stateLock);
+        auto const itr = _unclaimedRankGains.find(player->GetGUID().GetCounter());
+        if (itr == _unclaimedRankGains.end() || !itr->second.erase(rank))
+            return false;
+        if (itr->second.empty())
+            _unclaimedRankGains.erase(itr);
+        return true;
     }
 
     void ClearSlots(Player* player)
@@ -3554,11 +3929,7 @@ public:
         if (auto const* stored = player->FindPlayerSettings(SlotSetting(index));
             stored && !stored->empty() && (*stored)[0].value)
         {
-            std::vector<uint32> values;
-            for (auto const& setting : *stored)
-                values.push_back(setting.value);
-            if (!AscensionCoATalentState::ParseSpecializationSlot(values, target) ||
-                target.ClassId != player->getClass())
+            if (!ReadSlot(player, *stored, target))
             {
                 error = "该角色已保存的专精栏位无效。";
                 return false;
@@ -3566,9 +3937,11 @@ public:
         }
 
         uint32 const previousIndex = ActiveSlot(player);
-        auto const previous = LiveSlot(player, GetActiveSpecialization(player));
+        auto previous = LiveSlot(player, GetActiveSpecialization(player));
         {
             Player::ActionButtonsBatchScope actionBarBatch(player);
+            RankReplacements replacements;
+            RankGainSourceScope slotRestore(player, RankGainSource::OwnedRankRestore, &replacements);
             UpdateEntriesRefusal refusal;
             if (!ApplyKnownEntriesUpload(player, target.Entries, refusal, target.SpecId))
             {
@@ -3576,20 +3949,22 @@ public:
                 return false;
             }
 
+            for (auto const& [previousRank, gainedRank] : replacements)
+            {
+                MoveSlotButtons(previous, previousRank, gainedRank);
+                MoveSlotButtons(target, previousRank, gainedRank);
+            }
             StoreSlot(player, previousIndex, previous);
             player->ClearDeferredActionButtons(true);
             for (uint8 button = 0; button < MAX_ACTION_BUTTONS; ++button)
                 player->removeActionButton(button);
-            for (auto const& [button, action] : target.Actions)
+            for (auto const& button : target.Actions)
             {
-                uint8 const type = uint8(ACTION_BUTTON_TYPE(action));
-                uint32 spell = ACTION_BUTTON_ACTION(action);
+                uint8 const type = uint8(ACTION_BUTTON_TYPE(button.Action));
+                uint32 action = ACTION_BUTTON_ACTION(button.Action);
                 if (type == ACTION_BUTTON_SPELL)
-                {
-                    sScriptMgr->OnPlayerNormalizeActionButtonSpell(player, spell, true);
-                    spell = player->ResolveActiveActionButtonSpell(spell);
-                }
-                player->addActionButton(uint8(button), spell, type);
+                    action = ResolveSavedBarSpell(player, action, button.PreviousRank);
+                player->addActionButton(uint8(button.Button), action, type);
             }
             SynchronizeTalentReplacements(player);
             player->UpdatePlayerSetting("core.ascension_slot.active", 0, index);
@@ -3625,6 +4000,7 @@ public:
     _proficiencySynchronizations.erase(player->GetGUID().GetCounter());
     _advancementPending.erase(player->GetGUID().GetCounter());
     _advancementSent.erase(player->GetGUID().GetCounter());
+    _unclaimedRankGains.erase(player->GetGUID().GetCounter());
     if (ReceivesClientRequests(player))
       _pendingTalentRequests.erase(player->GetSession()->GetAccountId());
   }
@@ -3719,6 +4095,43 @@ public:
 
         if (!CanGrantAutomaticEntry(player, *fists, specializationId) && player->HasSpell(92153))
             player->removeSpell(92153, player->GetActiveSpecMask(), false);
+    }
+
+    static void ReconcilePvEInterruptGrants(Player* player, uint32 activeSpec)
+    {
+        if (!player || !activeSpec || player->GetLevel() < 10 ||
+            AscensionWildcard::IsWildcardHero(player) || AscensionFreepick::HasFreepickBuild(player))
+            return;
+        switch (player->getClass())
+        {
+            case CLASS_STARCALLER:
+                if (activeSpec == 43 || activeSpec == 44 || activeSpec == 100)
+                {
+                    if (!player->HasSpell(805432) && sSpellMgr->GetSpellInfo(805432))
+                        player->learnSpell(805432, false);
+                }
+                else if (activeSpec == 45 && player->HasSpell(805432))
+                    player->removeSpell(805432, SPEC_MASK_ALL, false);
+                break;
+            case CLASS_WILDWALKER:
+                if (activeSpec == 58 || activeSpec == 60)
+                {
+                    if (!player->HasSpell(500615) && sSpellMgr->GetSpellInfo(500615))
+                        player->learnSpell(500615, false);
+                }
+                else if (activeSpec == 59 && player->HasSpell(500615))
+                    player->removeSpell(500615, SPEC_MASK_ALL, false);
+                break;
+            case CLASS_SON_OF_ARUGAL:
+                if (activeSpec == 25 || activeSpec == 27 || activeSpec == 99)
+                {
+                    if (!player->HasSpell(806099) && sSpellMgr->GetSpellInfo(806099))
+                        player->learnSpell(806099, false);
+                }
+                break;
+            default:
+                break;
+        }
     }
 
 private:
@@ -3906,6 +4319,7 @@ private:
   std::unordered_set<uint32> _proficiencySynchronizations;
   std::unordered_set<uint32> _advancementPending;
   std::unordered_set<uint32> _advancementSent;
+  std::unordered_map<uint32, std::unordered_set<uint32>> _unclaimedRankGains;
   struct TalentRequest
   {
     bool Reset = false;
@@ -4020,6 +4434,7 @@ inline uint32 AscensionClassService::ProgressionBatchScope::Flush()
         _batch->fistsDirty = false;
         ReconcileRunemasterFists(_player, activeSpec);
     }
+    ReconcilePvEInterruptGrants(_player, activeSpec);
     if (_batch->echoesDirty)
     {
         _batch->echoesDirty = false;
@@ -4044,6 +4459,12 @@ inline uint32 AscensionClassService::ProgressionBatchScope::Flush()
     {
         _batch->proficienciesDirty = false;
         _service.SynchronizeProficiencies(_player);
+    }
+    if (_batch->actionButtonsDirty)
+    {
+        _batch->actionButtonsDirty = false;
+        if (_player->IsInWorld())
+            _player->SendActionButtons(1);
     }
 
     return granted;
@@ -4254,11 +4675,11 @@ public:
 
     void CheckCast(Spell* spell, SpellCastResult& result) const
     {
-        if (!spell || spell->IsTriggered() || result != SPELL_CAST_OK)
+        if (!spell || result != SPELL_CAST_OK)
             return;
 
         Player* player = spell->GetCaster()->ToPlayer();
-        if (!player)
+        if (!player || (spell->IsTriggered() && !IsStormbringerCastWhileCasting(player, spell)))
             return;
 
         SpellInfo const* spellInfo = spell->GetSpellInfo();
@@ -4382,6 +4803,9 @@ public:
                 player->RemoveAurasDueToSpell(rule.ResourceSpellId);
                 ExtendUnshackleOnStaticDepleted(player, rule);
             }
+            else if (rule.ClassId == CLASS_STORMBRINGER && rule.ResourceSpellId == SPELL_STORMBRINGER_STATIC &&
+                     rule.Amount > 0)
+                ExtendUnshackleOnStaticDepleted(player, rule);
             break;
         }
 
@@ -4402,11 +4826,12 @@ public:
     void OnSpellHitResult(Spell* spell, Unit* target, uint8 missInfo,
         uint32 damage, bool critical) const
     {
-        if (!spell || spell->IsTriggered() || !target)
+        if (!spell || !target)
             return;
 
         Player* player = spell->GetCaster()->ToPlayer();
-        if (!player || !IsAscensionCustomClass(player))
+        if (!player || !IsAscensionCustomClass(player) ||
+            (spell->IsTriggered() && !IsStormbringerCastWhileCasting(player, spell)))
             return;
 
         bool successful = missInfo == SPELL_MISS_NONE;
@@ -5493,6 +5918,7 @@ private:
       680220, 680586, 680587, 680588, 680589,
       801978, 804463, 804464, 804465, 804466, 804467, 804468, 804469};
   static constexpr uint32 SPELL_LEVEL_FIELD = 39;
+  static constexpr uint32 SPELL_DURATION_INDEX_FIELD = 40;
   static constexpr uint32 SPELL_MANA_COST_FIELD = 42;
   static constexpr uint32 SPELL_RANGE_INDEX_FIELD = 46;
   static constexpr uint32 SPELL_VISUAL_FIELD = 131;
@@ -5564,6 +5990,7 @@ private:
 
   static constexpr uint32 SPELL_ATTRIBUTES_FIELD = 4;
   static constexpr uint32 X53_TOURING_ROCKET_SUMMON = 75973;
+  static constexpr uint32 CUCKOO_COSMETIC_AURA = 84387;
   static constexpr std::size_t SWAP_ENTRY_ID_POOL = 4096;
   static constexpr uint8 CLIENT_AUTOPLACE_MAX_LEVEL = 10;
   static constexpr std::size_t SPELL_WIRE_RANK = 2;
@@ -6844,6 +7271,12 @@ private:
       row.Values[SPELL_ATTRIBUTES_FIELD] = info->Attributes;
       row.Values[SPELL_ATTRIBUTES_FIELD + 5] = info->AttributesEx5;
     }
+    if (info->Id == AscensionStormbringer::SPELL_CONDUCTIVE ||
+        info->Id == AscensionStormbringer::SPELL_CONDUCTIVE_DAMAGE)
+    {
+      row.Values[SPELL_ATTRIBUTES_FIELD] = info->Attributes;
+      row.Values[SPELL_ATTRIBUTES_FIELD + 1] = info->AttributesEx;
+    }
     if (info->Id == X53_TOURING_ROCKET_SUMMON)
     {
       row.Values[SPELL_ATTRIBUTES_FIELD + 4] = info->AttributesEx4;
@@ -6861,6 +7294,11 @@ private:
       row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_FIELD)] = info->GetCategory();
       row.Values[SPELL_WIRE_SLOT(SPELL_RECOVERY_TIME_FIELD)] = info->RecoveryTime;
       row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_RECOVERY_TIME_FIELD)] = info->CategoryRecoveryTime;
+    }
+    if (info->Id == AscensionPyromancer::ConjureCampfire && info->DurationEntry)
+    {
+      row.Values[SPELL_WIRE_SLOT(SPELL_DURATION_INDEX_FIELD)] = info->DurationEntry->ID;
+      row.Values[SPELL_WIRE_SLOT(SPELL_RECOVERY_TIME_FIELD)] = info->RecoveryTime;
     }
     if (AscensionGlobalCooldown::IsUsableDuringGlobalCooldown(info))
     {
@@ -6971,7 +7409,8 @@ private:
       Ascension::ClientSpellPatches::Instance().Register(spellId);
     Ascension::ClientSpellPatches::Instance().Register(TinkerReplenishmentFieldAura);
     for (uint32 const spellId : {801292u, 501836u, 501837u, 501838u, 501839u, 501840u, 574346u, 567543u, 567544u,
-        805027u, 807938u, 807939u, 807940u, 807941u, X53_TOURING_ROCKET_SUMMON})
+        805027u, 807938u, 807939u, 807940u, 807941u, X53_TOURING_ROCKET_SUMMON,
+        CUCKOO_COSMETIC_AURA})
       Ascension::ClientSpellPatches::Instance().Register(spellId);
     Ascension::ClientSpellPatches::Instance().Register(VAULT_CLIENT_SPELL);
     for (uint32 const spellId : AscensionGlobalCooldown::GuardianReprisalRanks)
@@ -7347,7 +7786,7 @@ public:
 
     static uint32 ResolveCosmeticSpell(uint32 appearance, uint32 display, uint32 alternate)
     {
-        if (appearance == 2992 || appearance == 51444 || appearance == 52428)
+        if (appearance == 51444 || appearance == 52428)
             return 0;
         if (appearance == 2714)
             display = 985235;
@@ -7375,6 +7814,25 @@ public:
             return 0;
         }
         return 0;
+    }
+
+    void AddCosmeticSpellPatch(ClientDBC::Record const& record, uint32 cosmeticSpell)
+    {
+        if (!cosmeticSpell || sSpellMgr->GetSpellInfo(record.GetUInt32(3)))
+            return;
+
+        std::array<uint32, 17> patch{};
+        for (uint32 field = 0; field < patch.size(); ++field)
+            patch[field] = record.GetUInt32(field);
+        patch[2] = 0;
+        patch[3] = cosmeticSpell;
+        _cosmeticSpellPatches[std::string(record.GetString(2))].push_back(patch);
+    }
+
+    void SendCosmeticSpellPatches(Player* player) const
+    {
+        for (auto const& [displayType, rows] : _cosmeticSpellPatches)
+            SendAppearancePatches(player, rows, displayType.c_str());
     }
 
     static uint32 ResolveShadowhoundDisplay(uint32 creatureId)
@@ -7500,6 +7958,7 @@ public:
     _illusionAppearancePatches.clear();
     _itemSetCollisionPatches.clear();
     _setPieceCategoryPatches.clear();
+    _cosmeticSpellPatches.clear();
     _incarnationCategories.clear();
     _petCategories.clear();
     _petTokens.clear();
@@ -7550,8 +8009,11 @@ public:
                          record.GetUInt32(7), displayId};
       AppearanceInfo& appearance = _appearances[appearanceId];
       if (IsCosmeticCategory(appearance.PrimaryCategory))
+      {
         appearance.CosmeticSpell = ResolveCosmeticSpell(appearanceId,
             displayId, record.GetUInt32(8));
+        AddCosmeticSpellPatch(record, appearance.CosmeticSpell);
+      }
       if (appearance.PrimaryCategory == APPEARANCE_CATEGORY_SHADOWHOUND)
         appearance.CreatureDisplay = ResolveShadowhoundDisplay(displayId);
       if (_petCategories.contains(appearance.PrimaryCategory))
@@ -7793,6 +8255,7 @@ public:
     SendAppearancePatches(player, _illusionAppearancePatches, "APPEARANCE_DISPLAY_TYPE_ITEM_ENCHANT");
     SendAppearancePatches(player, _itemSetCollisionPatches, "APPEARANCE_DISPLAY_TYPE_ITEM");
     SendAppearancePatches(player, _setPieceCategoryPatches, "APPEARANCE_DISPLAY_TYPE_ITEM");
+    SendCosmeticSpellPatches(player);
 
     std::shared_ptr<PlayerCollectionState> state = TakeLoginState(player);
     if (!state)
@@ -10577,6 +11040,7 @@ private:
     std::vector<std::array<uint32, 17>> _illusionAppearancePatches;
     std::vector<std::array<uint32, 17>> _itemSetCollisionPatches;
     std::vector<std::array<uint32, 17>> _setPieceCategoryPatches;
+    std::map<std::string, std::vector<std::array<uint32, 17>>> _cosmeticSpellPatches;
     std::vector<std::array<uint32, 3>> _woodworkingItemAppearancePatches;
     std::mutex _woodworkingRowMutex;
     std::unordered_map<uint32, std::unordered_set<uint32>> _sentWoodworkingItems;
@@ -11990,6 +12454,8 @@ public:
         service.SynchronizeTaughtAbilities(player);
     }
 
+    service.OnRankLearned(player, spellId);
+
     if (service.AffectsTalentReplacements(spellId))
     {
       if (batch && !service.IsReplacementOriginalSpell(spellId))
@@ -12011,8 +12477,11 @@ public:
 
     void OnPlayerLearnTrainerSpell(Player* player, Creature*, uint32 spellId) override
     {
-        if (ascensionCompatConfig.GetConfigValue<bool>(AscensionCompatConfig::ENABLED) &&
-            AscensionClassService::Instance().AffectsTalentReplacements(spellId))
+        if (!ascensionCompatConfig.GetConfigValue<bool>(AscensionCompatConfig::ENABLED))
+            return;
+
+        AscensionClassService::Instance().OnRankPurchased(player, spellId);
+        if (AscensionClassService::Instance().AffectsTalentReplacements(spellId))
             AscensionClassService::Instance().SynchronizeTalentReplacements(player);
     }
 
@@ -12084,8 +12553,9 @@ public:
     {
         if (ascensionCompatConfig.GetConfigValue<bool>(AscensionCompatConfig::ENABLED))
         {
-            AscensionClassService::ReconcileRunemasterFists(player,
-                AscensionClassService::Instance().GetActiveSpecialization(player));
+            uint32 const activeSpec = AscensionClassService::Instance().GetActiveSpecialization(player);
+            AscensionClassService::ReconcileRunemasterFists(player, activeSpec);
+            AscensionClassService::ReconcilePvEInterruptGrants(player, activeSpec);
             AscensionClassService::Instance().SynchronizeTaughtAbilities(player);
             AscensionClassService::Instance().SynchronizeTalentReplacements(player);
             RemoveAscensionPrimalistWeapons(player);
@@ -13268,6 +13738,21 @@ class spell_ascension_local_mount : public SpellScript
         return 0;
     }
 
+    SpellCastResult CheckRidingSkill()
+    {
+        Player const* player = GetCaster()->ToPlayer();
+        if (!player)
+            return SPELL_CAST_OK;
+
+        if (player->GetBaseSkillValue(SKILL_RIDING) < RIDING_SKILL_NOVICE)
+        {
+            SetCustomCastResultMessage(SPELL_CUSTOM_ERROR_CANT_USE_THAT_MOUNT);
+            return SPELL_FAILED_CUSTOM_ERROR;
+        }
+
+        return SPELL_CAST_OK;
+    }
+
     void HandleMount(SpellEffIndex effIndex)
     {
         PreventHitDefaultEffect(effIndex);
@@ -13300,6 +13785,7 @@ class spell_ascension_local_mount : public SpellScript
 
     void Register() override
     {
+        OnCheckCast += SpellCheckCastFn(spell_ascension_local_mount::CheckRidingSkill);
         OnEffectHitTarget += SpellEffectFn(spell_ascension_local_mount::HandleMount, EFFECT_2, SPELL_EFFECT_SCRIPT_EFFECT);
     }
 };
@@ -13770,6 +14256,17 @@ void ClearAscensionSpecializationSlots(Player* player)
 {
     if (player)
         AscensionClassService::Instance().ClearSlots(player);
+}
+
+void ResetAscensionTalents(Player* player)
+{
+    if (!player || !ascensionCompatConfig.GetConfigValue<bool>(AscensionCompatConfig::ENABLED) ||
+        !IsAscensionCustomClass(player))
+        return;
+
+    AscensionClassService& service = AscensionClassService::Instance();
+    service.ResetPaidTalents(player);
+    service.SendCharacterAdvancementKnownEntries(player);
 }
 
 uint32 ForgetAscensionClassTalents(Player* player)

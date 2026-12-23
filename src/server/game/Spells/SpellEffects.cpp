@@ -16,6 +16,7 @@
  */
 
 #include "AscensionBattlegroundCombat.h"
+#include "AscensionSmartHeal.h"
 #include "Battleground.h"
 #include "BattlegroundIC.h"
 #include "BattlegroundMgr.h"
@@ -718,7 +719,9 @@ void Spell::EffectAscensionSpreadAura(SpellEffIndex effIndex)
         }
         targets.remove_if([&validRecipient](Unit* target) { return !validRecipient(target); });
         uint32 const limit = m_spellValue->MaxAffectedTargets;
-        if (preserveState || healingBounce)
+        if (friendly && preserveState && AscensionSmartHeal::IsPlayerOwnedCaster(caster))
+            AscensionSmartHeal::SelectUnits(targets, limit, AscensionSmartHeal::TieBreak::Deterministic, true);
+        else if (preserveState || healingBounce)
         {
             targets.sort([this, friendly, preserveState](Unit* first, Unit* second)
             {
@@ -4322,7 +4325,7 @@ void Spell::EffectSummonPet(SpellEffIndex effIndex)
     }
 
     Pet* OldSummon = owner->GetPet();
-    bool const keepsPetCooldowns = owner->getClass() == CLASS_TINKER;
+    bool const keepsPetCooldowns = owner->getClass() == CLASS_TINKER || owner->getClass() == CLASS_BARBARIAN;
 
     // if pet requested type already exist
     if (OldSummon)

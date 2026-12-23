@@ -36,9 +36,10 @@ bool Select(uint32 id, SpellInfo const* info)
 void Finish(Player* player, Spell* spell)
 {
     for (uint32 id : selected)
-        if (uint64 generation = spell->GetScriptValue(id))
-            if (Aura* aura = player->GetAura(id); aura && generation == aura->GetScriptValue(Insanity))
-                aura->Remove();
+        if (id != 806250)
+            if (uint64 generation = spell->GetScriptValue(id))
+                if (Aura* aura = player->GetAura(id); aura && generation == aura->GetScriptValue(Insanity))
+                    aura->Remove();
 }
 void DeflectMeleeAbility(Spell* spell, SpellInfo const* info)
 {
@@ -301,6 +302,9 @@ public:
         }
         if (Named(info, 805116) && damage && spell->GetScriptValue(806250))
         {
+            uint64 generation = spell->GetScriptValue(806250);
+            if (Aura* aura = player->GetAura(806250); aura && generation == aura->GetScriptValue(Insanity))
+                aura->Remove();
             Copy(player, target, 807083, CalculatePct(damage, Amount(806250)));
             if (!spell->GetScriptValue(807216))
             {
@@ -312,6 +316,7 @@ public:
         {
             Accumulate(player, target, 706910, damage / 2);
             player->RemoveAurasDueToSpell(712291);
+            Cast(player, player, 712291);
         }
         if (Named(info, 500714) && damage)
         {

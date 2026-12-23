@@ -23,6 +23,7 @@
 #include "ArenaSpectator.h"
 #include "AscensionBattlegroundCombat.h"
 #include "AscensionResilientConstitution.h"
+#include "AscensionSmartHeal.h"
 #include "AscensionTankStances.h"
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
@@ -91,6 +92,8 @@
 constexpr AuraStateType ASCENSION_AURA_STATE_TARGET_DODGED = AuraStateType(24);
 constexpr uint32 ASCENSION_SPELL_HELLKNIGHT = 800703;
 constexpr uint32 ASCENSION_SPELL_WEAVER_FORM_PERIODIC_HASTE = 804981;
+constexpr uint32 ASCENSION_SPELL_PYROMANCER_AGONIZING_BURNS_PERIODIC_HASTE = 803452;
+constexpr uint32 ASCENSION_SPELL_PYROMANCER_ASPECT_OF_ETERNITY_PERIODIC_HASTE = 520770;
 
 float baseMoveSpeed[MAX_MOVE_TYPE] =
 {
@@ -147,8 +150,6 @@ static bool UsesPrimalistNatureSpellPower(SpellInfo const* spellProto, uint8 eff
     {
         case 520468: // Judgement of The Three Hammers
             return effIndex == EFFECT_0 && direct;
-        case 500693: // Boulder Dash
-            return effIndex == EFFECT_0 && direct && melee;
         case 806186: // Mountain Fury
             return effIndex == EFFECT_1 && direct && melee;
         case 302590: // Crag
@@ -166,6 +167,7 @@ static bool UsesPrimalistNatureSpellPower(SpellInfo const* spellProto, uint8 eff
     switch (spellProto->GetFirstRankSpell()->Id)
     {
         case 680442: // Seismic Tremor
+            return (effIndex == EFFECT_0 && direct && magic) || (effIndex == EFFECT_1 && periodic && magic);
         case 680448: // Stoneshard
         case 681119: // Terrasurge
         case 681130: // Mountain Hammer
@@ -1351,6 +1353,9 @@ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage
                 break;
         }
     }
+    else if (attacker && damagetype == SPELL_DIRECT_DAMAGE && spellProto && spellProto->Id == 75 &&
+             attacker != victim && attacker->HasActivePowerType(POWER_RAGE))
+        attacker->RewardRage(rage_damage, 0, true);
 
     if (!damage)
     {
@@ -1360,7 +1365,7 @@ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage
         // the absorbed amount, so a fully absorbed weapon swing has just been rewarded to the attacker
         // by the melee branch - with its weapon-speed factor - and paying again here doubled it. That
         // branch is also the one that decides what earns attacker rage at all, so rewarding here would
-        // additionally pay for fully absorbed spells and ranged attacks, which earn none.
+        // additionally pay for fully absorbed spells and non-Auto-Shot ranged attacks, which earn none.
         if (cleanDamage && cleanDamage->absorbed_damage && victim->HasActivePowerType(POWER_RAGE))
             victim->RewardRage(cleanDamage->absorbed_damage, 0, false);
 
@@ -1853,6 +1858,13 @@ void Unit::CalculateSpellDamageTaken(SpellNonMeleeDamage* damageInfo, int32 dama
                     // adds additional damage to critBonus (from talents)
                     if (Player* modOwner = GetSpellModOwner())
                         modOwner->ApplySpellMod(spellInfo->Id, SPELLMOD_CRIT_DAMAGE_BONUS, crit_bonus);
+
+                    if (IsPlayer() && getClass() == CLASS_FLESHWARDEN && HasAura(524913) && spellInfo->SpellFamilyName == 23)
+                    {
+                        uint32 const root = sSpellMgr->GetFirstSpellInChain(spellInfo->Id);
+                        if (root == sSpellMgr->GetFirstSpellInChain(800168) || root == sSpellMgr->GetFirstSpellInChain(802581))
+                            AddPct(crit_bonus, victim && victim->IsControlledByPlayer() ? 25 : 100);
+                    }
 
                     if (crit_bonus < 0)
                         crit_bonus = 0;
@@ -4139,6 +4151,13 @@ SpellMissInfo Unit::MagicSpellHitResult(Unit* victim, SpellInfo const* spellInfo
 
     if (spellInfo->HasAttribute(SPELL_ATTR7_NO_ATTACK_MISS))
     {
+        // CoA: Boon of the Lion resists fear, charm and sleep, also from spells that cannot miss
+        constexpr uint64 boonMechanics =
+            (1ULL << MECHANIC_CHARM) | (1ULL << MECHANIC_FEAR) | (1ULL << MECHANIC_SLEEP);
+        if (victim->HasAura(504856) && (spellInfo->GetAllEffectsMechanicMask() & boonMechanics) &&
+            roll_chance_i(victim->GetMechanicResistChance(spellInfo)))
+            return SPELL_MISS_RESIST;
+
         return SPELL_MISS_NONE;
     }
 
@@ -4752,6 +4771,17 @@ float Unit::GetUnitCriticalChance(WeaponAttackType attackType, Unit const* victi
         crit += GetTotalAuraModifier(SPELL_AURA_MOD_WEAPON_CRIT_PERCENT);
         crit += GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_PCT);
         crit += GetTotalAuraModifierByMiscMask(SPELL_AURA_ASCENSION_MOD_CRIT_CHANCE, SPELL_SCHOOL_MASK_NORMAL);
+        if (IsPet())
+            if (Unit const* owner = GetOwner())
+                if (Player const* player = owner->ToPlayer())
+                {
+                    if (player->getClass() == CLASS_TINKER)
+                        crit += std::max(0.0f, player->GetFloatValue(PLAYER_RANGED_CRIT_PERCENTAGE) - 5.0f);
+                    else if (player->getClass() == CLASS_BARBARIAN && GetEntry() == 51265)
+                        crit += std::max(0.0f, player->GetFloatValue(PLAYER_CRIT_PERCENTAGE) - 5.0f);
+                    else if (player->getClass() == CLASS_WILDWALKER && IsHunterPet())
+                        crit += std::max(0.0f, player->GetFloatValue(PLAYER_CRIT_PERCENTAGE) - 5.0f);
+                }
     }
 
     // flat aura mods
@@ -5555,17 +5585,51 @@ int32 Unit::GetHighestExclusiveSameEffectSpellGroupValue(AuraEffect const* aurEf
     return val;
 }
 
-bool Unit::IsHighestExclusiveAura(Aura const* aura, bool removeOtherAuraApplications /*= false*/)
+bool Unit::IsHighestExclusiveAura(Aura const* aura, bool removeOtherAuraApplications /*= false*/,
+    ExclusiveAuraRules comparedRules /*= ExclusiveAuraRules::All*/)
 {
     for (uint32 i = 0 ; i < MAX_SPELL_EFFECTS; ++i)
         if (AuraEffect const* aurEff = aura->GetEffect(i))
-            if (!IsHighestExclusiveAuraEffect(aura->GetSpellInfo(), aurEff->GetAuraType(), aurEff->GetAmount(), aura->GetEffectMask(), removeOtherAuraApplications))
+            if (!IsHighestExclusiveAuraEffect(aura->GetSpellInfo(), aurEff->GetAuraType(), aurEff->GetAmount(),
+                aurEff->GetMiscValue(), aura->GetEffectMask(), removeOtherAuraApplications, comparedRules))
                 return false;
 
     return true;
 }
 
-bool Unit::IsHighestExclusiveAuraEffect(SpellInfo const* spellInfo, AuraType auraType, int32 effectAmount, uint8 auraEffectMask, bool removeOtherAuraApplications /*= false*/)
+// The handlers of these aura types read the misc value as a stat, a school mask, a power type or a creature type mask.
+static bool IsMiscValuePartOfAuraForm(AuraType auraType)
+{
+    switch (auraType)
+    {
+        case SPELL_AURA_MOD_STAT:
+        case SPELL_AURA_MOD_TOTAL_STAT_PERCENTAGE:
+        case SPELL_AURA_MOD_RESISTANCE:
+        case SPELL_AURA_MOD_RESISTANCE_EXCLUSIVE:
+        case SPELL_AURA_ASCENSION_MOD_SPELL_POWER_FLAT:
+        case SPELL_AURA_MOD_DAMAGE_PERCENT_DONE:
+        case SPELL_AURA_MOD_POWER_COST_SCHOOL_PCT:
+        case SPELL_AURA_MOD_POWER_REGEN:
+        case SPELL_AURA_PERIODIC_ENERGIZE:
+        case SPELL_AURA_MOD_MELEE_ATTACK_POWER_VERSUS:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// CoA: under the strongest rule a caster may always refresh his own buff with the same spell, even at a lower value.
+static bool IsCasterRefreshingOwnBuff(SpellInfo const* spellInfo, ObjectGuid refreshingCasterGuid,
+    AuraEffect const* existingAurEff)
+{
+    return refreshingCasterGuid && existingAurEff->GetCasterGUID() == refreshingCasterGuid &&
+        existingAurEff->GetId() == spellInfo->Id;
+}
+
+bool Unit::IsHighestExclusiveAuraEffect(SpellInfo const* spellInfo, AuraType auraType, int32 effectAmount,
+    int32 effectMiscValue, uint8 auraEffectMask, bool removeOtherAuraApplications /*= false*/,
+    ExclusiveAuraRules comparedRules /*= ExclusiveAuraRules::All*/,
+    ObjectGuid refreshingCasterGuid /*= ObjectGuid::Empty*/)
 {
     AuraEffectList const& auras = GetAuraEffectsByType(auraType);
     for (Unit::AuraEffectList::const_iterator itr = auras.begin(); itr != auras.end();)
@@ -5573,10 +5637,18 @@ bool Unit::IsHighestExclusiveAuraEffect(SpellInfo const* spellInfo, AuraType aur
         AuraEffect const* existingAurEff = (*itr);
         ++itr;
 
-        if (sSpellMgr->CheckSpellGroupStackRules(spellInfo, existingAurEff->GetSpellInfo()) == SPELL_GROUP_STACK_RULE_EXCLUSIVE_HIGHEST)
+        SpellGroupStackRule const rule = sSpellMgr->CheckSpellGroupStackRules(spellInfo,
+            existingAurEff->GetSpellInfo());
+        bool const highest = rule == SPELL_GROUP_STACK_RULE_EXCLUSIVE_HIGHEST &&
+            comparedRules != ExclusiveAuraRules::StrongestOnly;
+        bool const strongest = rule == SPELL_GROUP_STACK_RULE_EXCLUSIVE_STRONGEST &&
+            comparedRules != ExclusiveAuraRules::HighestOnly &&
+            (!IsMiscValuePartOfAuraForm(auraType) || existingAurEff->GetMiscValue() == effectMiscValue) &&
+            !IsCasterRefreshingOwnBuff(spellInfo, refreshingCasterGuid, existingAurEff);
+        if (highest || strongest)
         {
             int32 diff = abs(effectAmount) - abs(existingAurEff->GetAmount());
-            if (!diff)
+            if (!diff && highest)
                 for (int32 i = 0; i < MAX_SPELL_EFFECTS; ++i)
                     diff += int32((auraEffectMask & (1 << i)) >> i) - int32((existingAurEff->GetBase()->GetEffectMask() & (1 << i)) >> i);
 
@@ -5927,14 +5999,51 @@ void Unit::_RemoveNoStackAurasDueToAura(Aura* aura, bool owned)
     //    return;
 
     ASSERT(aura);
+    // CoA: an area aura its owner outranks under the strongest rule still reaches the rest of the group;
+    // Aura::UpdateTargetMap keeps it off the owner, and the owner keeps the stronger aura.
+    bool keepsAreaAuraForGroup = false;
     if (!IsHighestExclusiveAura(aura))
     {
-        aura->Remove();
-        return;
+        keepsAreaAuraForGroup = owned && aura->IsArea() &&
+            IsHighestExclusiveAura(aura, false, ExclusiveAuraRules::HighestOnly);
+        if (!keepsAreaAuraForGroup)
+        {
+            aura->Remove();
+            return;
+        }
     }
 
     if (owned)
-        RemoveOwnedAuras([aura](Aura const* ownedAura) { return !aura->CanStackWith(ownedAura); });
+    {
+        // CoA: a buff the owner of an area aura receives under the strongest rule takes only the owner's application;
+        // the rest of the group keeps the area aura, and Aura::UpdateTargetMap keeps the owner off while he holds it.
+        auto keepsOwnedAuraForGroup = [aura, keepsAreaAuraForGroup](Aura const* ownedAura)
+        {
+            return (keepsAreaAuraForGroup || (!aura->IsArea() && ownedAura->IsArea())) &&
+                sSpellMgr->CheckSpellGroupStackRules(aura->GetSpellInfo(), ownedAura->GetSpellInfo()) ==
+                    SPELL_GROUP_STACK_RULE_EXCLUSIVE_STRONGEST;
+        };
+
+        std::vector<Aura*> areaAurasLeftToGroup;
+        if (!aura->IsArea())
+            for (auto const& ownedEntry : m_ownedAuras)
+            {
+                Aura* ownedAura = ownedEntry.second;
+                if (ownedAura != aura && !aura->CanStackWith(ownedAura) && keepsOwnedAuraForGroup(ownedAura))
+                    areaAurasLeftToGroup.push_back(ownedAura);
+            }
+
+        for (Aura* areaAura : areaAurasLeftToGroup)
+            if (!areaAura->IsRemoved())
+                if (AuraApplication* ownerApplication = areaAura->GetApplicationOfTarget(GetGUID()))
+                    if (!ownerApplication->GetRemoveMode())
+                        _UnapplyAura(ownerApplication, AURA_REMOVE_BY_DEFAULT);
+
+        RemoveOwnedAuras([aura, &keepsOwnedAuraForGroup](Aura const* ownedAura)
+        {
+            return !aura->CanStackWith(ownedAura) && !keepsOwnedAuraForGroup(ownedAura);
+        });
+    }
     else
         RemoveAppliedAuras([aura](AuraApplication const* appliedAura) { return !aura->CanStackWith(appliedAura->GetBase()); });
 }
@@ -7116,12 +7225,19 @@ bool Unit::HasAuraTypeWithAffectMask(AuraType auratype, SpellInfo const* affecte
     return false;
 }
 
-// Venomancer Weaver Form hastes periodic ticks without shortening the aura, so the duration keeps Protraction.
+// Venomancer Weaver Form and Pyromancer Agonizing Burns / Aspect of Eternity haste
+// periodic ticks without shortening the aura.
 bool Unit::HasDurationShorteningPeriodicHaste(SpellInfo const* affectedSpell) const
 {
     for (AuraEffect const* effect : GetAuraEffectsByType(SPELL_AURA_PERIODIC_HASTE))
-        if (effect->GetId() != ASCENSION_SPELL_WEAVER_FORM_PERIODIC_HASTE && effect->IsAffectedOnSpell(affectedSpell))
+    {
+        uint32 const id = effect->GetId();
+        if (id != ASCENSION_SPELL_WEAVER_FORM_PERIODIC_HASTE &&
+            id != ASCENSION_SPELL_PYROMANCER_AGONIZING_BURNS_PERIODIC_HASTE &&
+            id != ASCENSION_SPELL_PYROMANCER_ASPECT_OF_ETERNITY_PERIODIC_HASTE &&
+            effect->IsAffectedOnSpell(affectedSpell))
             return true;
+    }
     return false;
 }
 
@@ -7913,7 +8029,7 @@ void Unit::ProcSkillsAndAuras(Unit* actor, Unit* victim, uint32 procAttacker, ui
         }
         else if (healInfo && healInfo->GetHeal())
             spellTypeMask = PROC_SPELL_TYPE_HEAL;
-        else if (damageInfo && (damageInfo->GetDamage() || damageInfo->GetAbsorb()))
+        else if (damageInfo && (damageInfo->GetDamage() || damageInfo->GetAbsorb() || damageInfo->GetBlock()))
             spellTypeMask = PROC_SPELL_TYPE_DAMAGE;
         else if (procSpellInfo)
             spellTypeMask = PROC_SPELL_TYPE_NO_DMG_HEAL;
@@ -8271,6 +8387,19 @@ void Unit::SetFaction(uint32 faction)
         ToCreature()->UpdateMoveInLineOfSightState();
 }
 
+// CoA: plain summons owned by a player lack UNIT_FLAG_PLAYER_CONTROLLED, so they follow their owner's raid here.
+static bool OwnersShareCrossFactionRaid(Unit const* unit, Unit const* other)
+{
+    Player const* unitOwner = unit->GetAffectingPlayer();
+    Player const* otherOwner = other->GetAffectingPlayer();
+    if (!unitOwner || !otherOwner || unitOwner == otherOwner
+        || unitOwner->GetTeamId(true) == otherOwner->GetTeamId(true) || !unitOwner->IsInSameRaidWith(otherOwner))
+        return false;
+
+    return !unitOwner->duel || unitOwner->duel->Opponent != otherOwner
+        || unitOwner->duel->State != DUEL_STATE_IN_PROGRESS;
+}
+
 // function based on function Unit::UnitReaction from 13850 client
 ReputationRank Unit::GetReactionTo(Unit const* target, bool checkOriginalFaction /*= false*/) const
 {
@@ -8352,6 +8481,9 @@ ReputationRank Unit::GetReactionTo(Unit const* target, bool checkOriginalFaction
             }
         }
     }
+
+    if (OwnersShareCrossFactionRaid(this, target))
+        return REP_FRIENDLY;
 
     ReputationRank repRank = REP_HATED;
     if (!sScriptMgr->IfNormalReaction(this, target, repRank))
@@ -9665,11 +9797,12 @@ float Unit::SpellPctDamageModsDone(Unit* victim, SpellInfo const* spellProto, Da
     if (AuraEffect const* drums = GetAuraEffect(570759, EFFECT_0))
         AddPct(DoneTotalMod, drums->GetAmount());
 
-    // Stone Skin: displayed parry percentage grants the same percentage of Geode/Seismic damage.
+    // Stone Skin: parry rating grants 0.65% Geode/Seismic damage per point.
     if (Player const* player = ToPlayer(); player && player->getClass() == CLASS_WILDWALKER &&
         spellProto->SpellFamilyName == 37 &&
         (spellProto->SpellFamilyFlags & flag96(4176, 4194592, 263168)) && HasAura(806583))
-        AddPct(DoneTotalMod, player->GetFloatValue(PLAYER_PARRY_PERCENTAGE));
+        AddPct(DoneTotalMod,
+            0.65f * float(player->GetUInt32Value(uint16(PLAYER_FIELD_COMBAT_RATING_1) + uint16(CR_PARRY))));
 
     DoneTotalMod *= GetTotalAuraMultiplier(SPELL_AURA_MOD_DAMAGE_PERCENT_DONE, [spellProto, this, damagetype](AuraEffect const* aurEff)
     {
@@ -10313,7 +10446,8 @@ float Unit::GetAscensionNormalTuningDamageMultiplier(Unit const* victim, uint32 
     // Copied aura 341 means damage against monsters (e.g. Frozen Waters 271942
     // and Fire and Ice 1582385). Enable only the reviewed normal tuning records
     // and the first difficulty aura of each Adventure Mode tier, plus the reviewed
-    // Frozen Waters and Pack Tactics pet buffs. Aura 322 carries their separate PvP scope.
+    // Frozen Waters, Pack Tactics, Houndmaster summon (887093), and Hellfire summon (887094) pet buffs.
+    // Aura 322 carries their separate PvP scope.
     if (!victim || victim->IsCharmedOwnedByPlayerOrPlayer())
         return 1.0f;
 
@@ -10321,8 +10455,8 @@ float Unit::GetAscensionNormalTuningDamageMultiplier(Unit const* victim, uint32 
         [schoolMask](AuraEffect const* effect)
         {
             uint32 const id = effect->GetId();
-            bool const reviewed = (id >= 887000 && id <= 887090) || IsAdventureModeDamageDoneAura(id) ||
-                id == 271942 || id == 275097;
+            bool const reviewed = (id >= 887000 && id <= 887090) || id == 887093 || id == 887094 ||
+                IsAdventureModeDamageDoneAura(id) || id == 271942 || id == 275097;
             return reviewed && ((effect->GetMiscValue() & schoolMask) ||
                 (id == 271942 && effect->GetMiscValue() == 0));
         });
@@ -10331,16 +10465,17 @@ float Unit::GetAscensionNormalTuningDamageMultiplier(Unit const* victim, uint32 
 float Unit::GetAscensionPvpTuningDamageMultiplier(Unit const* victim, uint32 schoolMask) const
 {
     // Copied aura 322 means damage against players (e.g. Fire and Ice 1582385,
-    // "$s2% against players"). Enable only the reviewed PvP tuning records.
-    // Pets and guardians deal their player owner's PvP tuning against players.
+    // "$s2% against players"). Enable only the reviewed PvP tuning records and the
+    // Houndmaster summon (887093) and Hellfire summon (887094) tuning auras. Pets and guardians deal their player
+    // owner's PvP tuning against players.
     if (!victim || !victim->IsCharmedOwnedByPlayerOrPlayer())
         return 1.0f;
 
     float multiplier = GetTotalAuraMultiplier(SPELL_AURA_ASCENSION_MOD_PVP_DAMAGE_DONE_PCT,
         [schoolMask](AuraEffect const* effect)
         {
-            return (IsAscensionPvpTuningAura(effect->GetId()) || effect->GetId() == 275097) &&
-                (effect->GetMiscValue() & schoolMask);
+            return (IsAscensionPvpTuningAura(effect->GetId()) || effect->GetId() == 275097 ||
+                effect->GetId() == 887093 || effect->GetId() == 887094) && (effect->GetMiscValue() & schoolMask);
         });
 
     if (!IsPlayer())
@@ -10371,10 +10506,10 @@ uint32 Unit::SpellDamageBonusTaken(Unit* caster, SpellInfo const* spellProto, ui
     if (spellProto->AscensionInheritsResolvedAmount)
         return pdamage;
 
-    // Converted Barbarian damage already includes the source hit's target
-    // modifiers. Preserve ordinary spells and native final absorb/resist rules.
+    // Converted Barbarian damage and Rampaging Hounds cleave (562030) already include
+    // the source hit's target modifiers. Preserve ordinary spells and native final absorb/resist rules.
     if ((spellProto->SpellFamilyName == 18 || spellProto->Id == 680532 || spellProto->Id == 807262 ||
-        spellProto->Id == 567570) && spellProto->HasAttribute(SPELL_ATTR4_IGNORE_DAMAGE_TAKEN_MODIFIERS))
+        spellProto->Id == 562030) && spellProto->HasAttribute(SPELL_ATTR4_IGNORE_DAMAGE_TAKEN_MODIFIERS))
         return pdamage;
 
     int32 TakenTotal = 0;
@@ -10608,7 +10743,13 @@ float Unit::SpellDoneCritChance(Unit const* /*victim*/, SpellInfo const* spellPr
                 // For other schools
                 else if (IsPlayer())
                 {
-                    crit_chance = GetFloatValue(static_cast<uint16>(PLAYER_SPELL_CRIT_PERCENTAGE1) + GetFirstSchoolInMask(schoolMask));
+                    SpellSchools firstSchool = GetFirstSchoolInMask(schoolMask);
+                    crit_chance = GetFloatValue(static_cast<uint16>(PLAYER_SPELL_CRIT_PERCENTAGE1) + firstSchool);
+                    if (schoolMask & ~(1u << firstSchool))
+                        crit_chance += GetTotalAuraModifierByMiscMask(
+                            SPELL_AURA_MOD_SPELL_CRIT_CHANCE_SCHOOL, schoolMask) -
+                            GetTotalAuraModifierByMiscMask(
+                            SPELL_AURA_MOD_SPELL_CRIT_CHANCE_SCHOOL, 1u << firstSchool);
 
                     // register aura mod, this is needed for Arcane Potency
                     if (Spell* spell = ToPlayer()->m_spellModTakingSpell)
@@ -10655,6 +10796,12 @@ float Unit::SpellDoneCritChance(Unit const* /*victim*/, SpellInfo const* spellPr
                     crit_chance = 5.0f;
                     crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_WEAPON_CRIT_PERCENT);
                     crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_PCT);
+                    if (IsPet())
+                        if (Unit const* owner = GetOwner())
+                            if (Player const* player = owner->ToPlayer())
+                                if ((player->getClass() == CLASS_BARBARIAN && GetEntry() == 51265) ||
+                                    (player->getClass() == CLASS_WILDWALKER && IsHunterPet()))
+                                    crit_chance += std::max(0.0f, player->GetFloatValue(PLAYER_CRIT_PERCENTAGE) - 5.0f);
                 }
                 crit_chance += GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_SPELL_CRIT_CHANCE_SCHOOL, schoolMask);
                 break;
@@ -10860,7 +11007,6 @@ float Unit::SpellTakenCritChance(Unit const* caster, SpellInfo const* spellProto
                     (GetCreatureTypeMask() & CREATURE_TYPEMASK_DEMON_OR_UNDEAD) &&
                     GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_SPELL_AND_WEAPON_CRIT_CHANCE) > -100)
                     return 100.0f;
-
                 // flat aura mods
                 if (attackType == RANGED_ATTACK)
                     crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_RANGED_CRIT_CHANCE);
@@ -10876,13 +11022,31 @@ float Unit::SpellTakenCritChance(Unit const* caster, SpellInfo const* spellProto
                 else
                     Unit::ApplyResilience(this, &crit_chance, nullptr, false, CR_CRIT_TAKEN_RANGED);
 
+                // Tinker guaranteed-crit spells (Air Strike 801745, Rocket Launcher 500220 w/ 707244 + 500232,
+                // Spanner Smash 805351 vs Mechanical) skip creature defense-skill crit suppression.
+                bool const skipTinkerCreatureDefensePenalty = !IsPlayer() && spellProto->SpellFamilyName == 34 &&
+                    doneChance >= 100.0f &&
+                    (spellProto->Id == 801745 ||
+                     (spellProto->Id == 500220 && caster && [&]() -> bool
+                     {
+                         Player const* modOwner = caster->GetSpellModOwner();
+                         return modOwner && modOwner->HasAura(707244) &&
+                             GetAuraOfRankedSpell(500232, modOwner->GetGUID()) != nullptr;
+                     }()) ||
+                     (sSpellMgr->GetFirstSpellInChain(spellProto->Id) == 805351 &&
+                      GetCreatureType() == CREATURE_TYPE_MECHANICAL));
+
                 // Apply crit chance from defence skill
-                if (caster && !IsPlayer() && IsClassicPlusCombat(caster, this))
-                    crit_chance += ClassicPlusCombat::CreatureVictimCritModifier(
-                        int32(caster->GetWeaponSkillValue(attackType, this)),
-                        int32(caster->GetMaxSkillValueForLevel(this)), int32(GetDefenseSkillValue(caster)));
-                else if (caster)
-                    crit_chance += (int32(caster->GetMaxSkillValueForLevel(this)) - int32(GetDefenseSkillValue(caster))) * 0.04f;
+                if (caster && !skipTinkerCreatureDefensePenalty)
+                {
+                    if (!IsPlayer() && IsClassicPlusCombat(caster, this))
+                        crit_chance += ClassicPlusCombat::CreatureVictimCritModifier(
+                            int32(caster->GetWeaponSkillValue(attackType, this)),
+                            int32(caster->GetMaxSkillValueForLevel(this)), int32(GetDefenseSkillValue(caster)));
+                    else
+                        crit_chance += (int32(caster->GetMaxSkillValueForLevel(this)) -
+                            int32(GetDefenseSkillValue(caster))) * 0.04f;
+                }
 
                 break;
             }
@@ -11248,7 +11412,8 @@ uint32 Unit::SpellHealingBonusDone(Unit* victim, SpellInfo const* spellProto, ui
 
 uint32 Unit::SpellHealingBonusTaken(Unit* caster, SpellInfo const* spellProto, uint32 healamount, DamageEffectType damagetype, uint32 stack)
 {
-    if (spellProto && spellProto->AscensionInheritsResolvedAmount)
+    // Gorged (680204) is a health-leech copy: keep resolved damage while honoring healing-taken modifiers.
+    if (spellProto && spellProto->AscensionInheritsResolvedAmount && spellProto->Id != 680204)
         return healamount;
     float TakenTotalMod = 1.0f;
     float minval = 0.0f;
@@ -12390,7 +12555,8 @@ bool Unit::IsValidAttackTarget(Unit const* target, SpellInfo const* bySpell) con
 }
 
 // function based on function Unit::CanAttack from 13850 client
-bool Unit::_IsValidAttackTarget(Unit const* target, SpellInfo const* bySpell, WorldObject const* obj) const
+bool Unit::_IsValidAttackTarget(Unit const* target, SpellInfo const* bySpell, WorldObject const* obj,
+    bool ignoreStealth) const
 {
     ASSERT(target);
 
@@ -12414,7 +12580,7 @@ bool Unit::_IsValidAttackTarget(Unit const* target, SpellInfo const* bySpell, Wo
 
     // can't attack invisible (ignore stealth for aoe spells) also if the area being looked at is from a spell use the dynamic object created instead of the casting unit.
     //Ignore stealth if target is player and unit in combat with same player
-    if ((!bySpell || !bySpell->HasAttribute(SPELL_ATTR6_IGNORE_PHASE_SHIFT)) && (obj ? !obj->CanSeeOrDetect(target, bySpell && bySpell->IsAffectingArea()) : !CanSeeOrDetect(target, (bySpell && bySpell->IsAffectingArea()) || (target->IsPlayer() && target->HasStealthAura() && target->IsInCombat() && IsInCombatWith(target)))))
+    if ((!bySpell || !bySpell->HasAttribute(SPELL_ATTR6_IGNORE_PHASE_SHIFT)) && (obj ? !obj->CanSeeOrDetect(target, ignoreStealth || (bySpell && bySpell->IsAffectingArea())) : !CanSeeOrDetect(target, ignoreStealth || (bySpell && bySpell->IsAffectingArea()) || (target->IsPlayer() && target->HasStealthAura() && target->IsInCombat() && IsInCombatWith(target)))))
         return false;
 
     // can't attack dead
@@ -12511,7 +12677,10 @@ bool Unit::_IsValidAttackTarget(Unit const* target, SpellInfo const* bySpell, Wo
     // additional checks - only PvP case
     if (playerAffectingAttacker && playerAffectingTarget)
     {
-        if (!IsPvP() && bySpell && bySpell->IsAffectingArea() && !bySpell->HasAttribute(SPELL_ATTR5_IGNORE_AREA_EFFECT_PVP_CHECK))
+        // CoA: rulesets can let an unflagged attacker's area spells reach players it can already attack
+        if (!IsPvP() && bySpell && bySpell->IsAffectingArea()
+                && !bySpell->HasAttribute(SPELL_ATTR5_IGNORE_AREA_EFFECT_PVP_CHECK)
+                && !sScriptMgr->CanUnflaggedAreaSpellHitPlayer(this, target, bySpell))
             return false;
 
         if (target->IsPvP())
@@ -13147,8 +13316,14 @@ void Unit::AtTargetAttacked(Unit* target, bool canInitialAggro)
     // Patch 3.0.8: All player spells which cause a creature to become aggressive
     // to you will now also immediately cause the creature to be tapped.
     if (Creature* creature = target->ToCreature())
+    {
+        // CoA: any hostile action extends the leash, not only direct damage
+        if (!creature->GetOwnerGUID().IsPlayer())
+            creature->UpdateLeashExtensionTime();
+
         if (!creature->hasLootRecipient() && IsPlayer())
             creature->SetLootRecipient(this);
+    }
 
     Player* myPlayerOwner = GetCharmerOrOwnerPlayerOrPlayerItself();
     Player* targetPlayerOwner = target->GetCharmerOrOwnerPlayerOrPlayerItself();
@@ -15733,7 +15908,7 @@ bool Unit::HandleAuraRaidProcFromChargeWithValue(AuraEffect* triggeredByAura)
 
                 if (!nearMembers.empty())
                 {
-                    nearMembers.sort(Acore::HealthPctOrderPred());
+                    AscensionSmartHeal::SelectUnits(nearMembers, 1, AscensionSmartHeal::TieBreak::Random, true);
                     if (Unit* target = nearMembers.front())
                     {
                         CastSpell(target, 41637 /*Dummy visual effect triggered by main spell cast*/, true);
@@ -18993,7 +19168,9 @@ void Unit::PatchValuesUpdate(ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPoi
     // UNIT_FIELD_BYTES_2
     if (posPointers.UnitFieldBytes2Pos >= 0)
     {
-        if ((IsControlledByPlayer() || HasUnitFlag(UNIT_FLAG_PLAYER_CONTROLLED)) && target != this && sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GROUP) && IsInRaidWith(target))
+        if (target != this && sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GROUP)
+            && (((IsControlledByPlayer() || HasUnitFlag(UNIT_FLAG_PLAYER_CONTROLLED)) && IsInRaidWith(target))
+                || OwnersShareCrossFactionRaid(this, target)))
         {
             FactionTemplateEntry const* ft1 = GetFactionTemplateEntry();
             FactionTemplateEntry const* ft2 = target->GetFactionTemplateEntry();
@@ -19011,7 +19188,9 @@ void Unit::PatchValuesUpdate(ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPoi
     // UNIT_FIELD_FACTIONTEMPLATE
     if (posPointers.UnitFieldFactionTemplatePos >= 0)
     {
-        if ((IsControlledByPlayer() || HasUnitFlag(UNIT_FLAG_PLAYER_CONTROLLED)) && target != this && sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GROUP) && IsInRaidWith(target))
+        if (target != this && sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GROUP)
+            && (((IsControlledByPlayer() || HasUnitFlag(UNIT_FLAG_PLAYER_CONTROLLED)) && IsInRaidWith(target))
+                || OwnersShareCrossFactionRaid(this, target)))
         {
             FactionTemplateEntry const* ft1 = GetFactionTemplateEntry();
             FactionTemplateEntry const* ft2 = target->GetFactionTemplateEntry();

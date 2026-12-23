@@ -1,4 +1,5 @@
 /* Copyright (C) 2016+ AzerothCore, GNU AGPL v3. */
+#include "AscensionRunemasterBrand.h"
 #include "AscensionTalentReplacementData.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -342,7 +343,7 @@ class aura_ascension_runemaster_fire_engraving : public AuraScript
         Unit* target = event.GetActionTarget();
         if (!player->IsPlayer() || player->getClass() != CLASS_SPIRIT_MAGE || event.GetActor() != player ||
             !target || target == player || !target->IsAlive() || !damage || !damage->GetDamage() ||
-            damage->GetDamageType() == DOT)
+            damage->GetDamageType() == DOT || !RunemasterEngravingRollsForDamageHand(GetAura(), event))
             return false;
         int32 const bonus = ExpansiveChanceBonus();
         SpellProcEntry const* entry = sSpellMgr->GetSpellProcEntry(GetId());
@@ -410,6 +411,7 @@ public:
             info->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
             info->AttributesEx4 |= SPELL_ATTR4_IGNORE_DAMAGE_TAKEN_MODIFIERS;
             info->AscensionInheritsResolvedAmount = true;
+            info->AscensionInheritsPowerScaling = true;
             info->Effects[EFFECT_0].BonusMultiplier = 0.0f;
         }
         if (info->Id == SPELL_UNLEASHED_FIRE || info->Id == SPELL_UNLEASHED_WATER ||

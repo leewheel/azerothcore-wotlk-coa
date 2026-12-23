@@ -28,7 +28,7 @@ inline std::uint32_t MechanicCount(std::uint32_t base, std::uint32_t participant
     return base + (std::max(participants, minParticipants) - minParticipants) / playersPerExtra;
 }
 
-constexpr std::uint32_t MaxBlizzardZones = 5;
+constexpr std::uint32_t MaxBlizzardZones = 4;
 
 inline std::uint32_t BlizzardZones(std::uint32_t participants, std::uint32_t minParticipants = MinParticipants)
 {
@@ -37,9 +37,9 @@ inline std::uint32_t BlizzardZones(std::uint32_t participants, std::uint32_t min
 
 constexpr std::uint32_t WinterspringZone = 618;
 
-inline bool IsEligible(std::uint8_t level, bool hasDamaged, std::uint32_t zoneId)
+inline bool IsEligible(std::uint8_t level, bool hasHelped, std::uint32_t zoneId)
 {
-    return level >= 60 && hasDamaged && zoneId == WinterspringZone;
+    return level >= 60 && hasHelped && zoneId == WinterspringZone;
 }
 
 struct ArenaRadii
@@ -66,64 +66,28 @@ inline ArenaRadii ArenaRadiiFor(float treeDistance, float arenaRadius, float cle
     return radii;
 }
 
-constexpr std::uint32_t DefaultIntervalHours = 3;
 constexpr std::uint32_t MaxTunePct = 1000;
-
-constexpr std::uint32_t ValidIntervalHours(std::uint32_t hours)
-{
-    return hours >= 1 && hours <= 24 && 24 % hours == 0 ? hours : DefaultIntervalHours;
-}
 
 constexpr std::uint32_t ClampTunePct(std::uint32_t pct)
 {
     return pct < MaxTunePct ? pct : MaxTunePct;
 }
 
-constexpr bool MayLandOnSchedule(bool enabled, bool winterVeilActive)
+constexpr bool MayLand(bool enabled, bool winterVeilActive)
 {
     return enabled && winterVeilActive;
 }
 
-inline std::time_t NextSlot(std::time_t now, std::uint32_t intervalHours)
+inline std::time_t NextLanding(std::time_t now, std::time_t lastDefeat, std::uint32_t respawnSeconds)
 {
-    intervalHours = std::max<std::uint32_t>(intervalHours, 1);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    local.tm_hour = int((std::uint32_t(local.tm_hour) / intervalHours + 1) * intervalHours);
-    local.tm_min = 0;
-    local.tm_sec = 0;
-    local.tm_isdst = -1;
-    return std::mktime(&local);
+    if (!lastDefeat)
+        return now;
+    return std::min(lastDefeat, now) + std::time_t(respawnSeconds);
 }
 
-inline std::time_t CurrentSlot(std::time_t now, std::uint32_t intervalHours)
+inline std::time_t AnnounceTime(std::time_t landing, std::uint32_t warnMinutes)
 {
-    intervalHours = std::max<std::uint32_t>(intervalHours, 1);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    local.tm_hour = int(std::uint32_t(local.tm_hour) / intervalHours * intervalHours);
-    local.tm_min = 0;
-    local.tm_sec = 0;
-    local.tm_isdst = -1;
-    return std::min(std::mktime(&local), now);
-}
-
-inline bool InLandingWindow(std::time_t now, std::time_t slot, std::time_t lateSeconds)
-{
-    return now >= slot && now - slot < lateSeconds;
-}
-
-inline std::time_t AnnounceTime(std::time_t slot, std::uint32_t warnMinutes)
-{
-    return slot - std::time_t(warnMinutes) * 60;
+    return landing - std::time_t(warnMinutes) * 60;
 }
 
 inline std::uint32_t ScaledUp(std::uint32_t current, std::uint32_t seen)

@@ -4,6 +4,7 @@
 #include "Creature.h"
 #include "DBCStores.h"
 #include "GameObject.h"
+#include "GameTime.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Pet.h"
@@ -116,11 +117,15 @@ void Scale(Player* player, Creature* creature, bool initial)
     creature->UpdateMaxPower(POWER_MANA);
     creature->SetPower(POWER_MANA,initial ? creature->GetMaxPower(POWER_MANA) :
         uint32(creature->GetMaxPower(POWER_MANA) * mana));
-    float ap = .4f * player->GetTotalAttackPowerValue(RANGED_ATTACK) + .4f * player->GetStat(STAT_INTELLECT);
+    float const sp = float(std::max({0,
+        player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_FIRE),
+        player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_NATURE),
+        player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_ARCANE)}));
+    float const ap = player->GetTotalAttackPowerValue(RANGED_ATTACK) + sp;
     creature->SetStatFlatModifier(UNIT_MOD_ATTACK_POWER,BASE_VALUE,ap);
     creature->UpdateAttackPowerAndDamage();
-    creature->SetBaseWeaponDamage(BASE_ATTACK,MINDAMAGE,player->GetLevel() * 1.0f);
-    creature->SetBaseWeaponDamage(BASE_ATTACK,MAXDAMAGE,player->GetLevel() * 1.5f);
+    creature->SetBaseWeaponDamage(BASE_ATTACK,MINDAMAGE,player->GetLevel() * 1.3f);
+    creature->SetBaseWeaponDamage(BASE_ATTACK,MAXDAMAGE,player->GetLevel() * 1.9f);
     creature->UpdateDamagePhysical(BASE_ATTACK);
     creature->SetStatFlatModifier(UNIT_MOD_ARMOR,BASE_VALUE,float(player->GetArmor()) / 2);
     creature->UpdateArmor();
@@ -132,6 +137,28 @@ void Scale(Player* player, Creature* creature, bool initial)
             Cast(player,creature,talent);
         else if (!player->HasAura(talent))
             creature->RemoveAurasDueToSpell(talent);
+    }
+}
+void ApplyActiveSummonBuffs(Player* player, Creature* creature)
+{
+    uint64 const now = uint64(GameTime::GetGameTimeMS().count());
+    auto const& state = State(player);
+    if (player->HasAura(707277) && state.synergyStacks && state.synergyExpireTime > now &&
+        !creature->HasAura(707278,player->GetGUID()))
+    {
+        Cast(player,creature,707278);
+        if (Aura* aura = creature->GetAura(707278,player->GetGUID()))
+        {
+            aura->SetStackAmount(uint8(std::min<uint32>(state.synergyStacks,
+                aura->GetSpellInfo()->CalcMaxAuraStacks(player))));
+            aura->SetDuration(int32(state.synergyExpireTime - now));
+        }
+    }
+    if (state.gearGrindExpireTime > now && !creature->HasAura(505161,player->GetGUID()))
+    {
+        Cast(player,creature,505161);
+        if (Aura* aura = creature->GetAura(505161,player->GetGUID()))
+            aura->SetDuration(int32(state.gearGrindExpireTime - now));
     }
 }
 void Summon(Player* player, Unit* target, uint32 spell, Position const* destination)
@@ -259,6 +286,8 @@ struct npc_ascension_tinker_pet : PetAI
             if (!initialized || events.ExecuteEvent())
             {
                 Scale(player,me,!initialized);
+                if (!initialized)
+                    ApplyActiveSummonBuffs(player,me);
                 if (Pet* pet = me->ToPet(); pet && pet->GetLevel() != taughtLevel)
                 {
                     TeachAbilities(pet);
@@ -334,6 +363,7 @@ struct npc_ascension_tinker_device : ScriptedAI
         me->SetCombatMovement(Mobile());
         State(player).summons.insert(me->GetGUID());
         Scale(player,me,true);
+        ApplyActiveSummonBuffs(player,me);
         if (Turret(me->GetEntry()))
         {
             Cast(me, me, 750001);
@@ -575,7 +605,8 @@ struct npc_ascension_tinker_device : ScriptedAI
                         {
                             Mana(ally,CalculatePct(ally->GetCreateMana(),Amount(560819)),player);
                             for (Powers power : {POWER_RAGE,POWER_ENERGY,POWER_FOCUS,POWER_RUNIC_POWER})
-                                if (ally->GetMaxPower(power))
+                                if (ally->GetMaxPower(power) &&
+                                    (!ally->IsPlayer() || ally->CanReceivePowerFromSpell(power)))
                                     player->EnergizeBySpell(ally,560751,power == POWER_RAGE || power == POWER_RUNIC_POWER ?
                                         Amount(560751) : Amount(560751)/10,power);
                             if (ally->IsPlayer())
@@ -653,7 +684,7 @@ struct npc_ascension_tinker_device : ScriptedAI
             player->ModifyHealth(player->CountPctFromMaxHealth(Amount(570715)));
             Mana(player,CalculatePct(player->GetMaxPower(POWER_MANA),Amount(570715)),creator);
             for (Powers power : {POWER_RAGE,POWER_ENERGY,POWER_FOCUS,POWER_RUNIC_POWER})
-                if (player->GetMaxPower(power))
+                if (player->GetMaxPower(power) && player->CanReceivePowerFromSpell(power))
                     creator->EnergizeBySpell(player,570715,CalculatePct(player->GetMaxPower(power),Amount(570715,1)),power);
             player->RemoveAurasDueToSpell(560774);
             Cast(player,player,570716);

@@ -69,6 +69,14 @@ void ApplyContracts(SpellInfo* info)
     if (info->SpellFamilyName != 29)
         return;
     uint32 id = info->Id;
+    if (id == 801739 && info->Effects[EFFECT_0].Effect == SPELL_EFFECT_INTERRUPT_CAST)
+    {
+        info->Attributes &= ~SPELL_ATTR0_NO_IMMUNITIES;
+        if (info->Mechanic == MECHANIC_NONE)
+            info->Mechanic = MECHANIC_INTERRUPT;
+        if (info->Effects[EFFECT_0].Mechanic == MECHANIC_NONE)
+            info->Effects[EFFECT_0].Mechanic = MECHANIC_INTERRUPT;
+    }
     auto dummy = [info](uint8 index)
     {
         info->Effects[index].ApplyAuraName = SPELL_AURA_DUMMY;
@@ -364,7 +372,7 @@ void ApplyContracts(SpellInfo* info)
             info->Effects[index].TargetB = SpellImplicitTargetInfo();
         }
     }
-    if (id == 533240 || id == 500267)
+    if (id == 500267)
     {
         info->Effects[0].TargetA = SpellImplicitTargetInfo(TARGET_UNIT_TARGET_ENEMY);
         info->Effects[0].TargetB = SpellImplicitTargetInfo();
@@ -422,6 +430,8 @@ void ApplyContracts(SpellInfo* info)
         info->Effects[2].TargetA = SpellImplicitTargetInfo(TARGET_UNIT_MASTER);
         info->Effects[2].TargetB = SpellImplicitTargetInfo();
     }
+    if (id == 707010)
+        info->AttributesEx2 |= SPELL_ATTR2_CANT_CRIT;
     if (id == 707575)
         for (auto& effect : info->Effects)
             effect.BonusMultiplier = 0.0f;
@@ -449,7 +459,7 @@ void ApplyContracts(SpellInfo* info)
 namespace
 {
 using namespace AscensionNecromancer;
-float Factor(Player* player, Unit* target, SpellInfo const* info, bool periodic)
+float Factor(Player* player, Unit* target, SpellInfo const* info, bool periodic, bool own)
 {
     if (!info || !target)
         return 1.0f;
@@ -484,7 +494,7 @@ float Factor(Player* player, Unit* target, SpellInfo const* info, bool periodic)
         factor *= 1.25f;
     if (info->Id == 803779 && player->HasAura(561164))
         factor *= 1.0f + Count(player, {50065, 51065, 50078}) * 0.08f;
-    if ((info->SchoolMask & (SPELL_SCHOOL_MASK_FROST | SPELL_SCHOOL_MASK_SHADOW)) &&
+    if (own && (info->SchoolMask & (SPELL_SCHOOL_MASK_FROST | SPELL_SCHOOL_MASK_SHADOW)) &&
         (target->GetCreatureType() == CREATURE_TYPE_HUMANOID || target->GetCreatureType() == CREATURE_TYPE_UNDEAD))
         factor *= player->HasAura(301325) ? 1.08f : player->HasAura(300234) ? 1.04f : 1.0f;
     if (info->SchoolMask & SPELL_SCHOOL_MASK_FROST)
@@ -529,8 +539,15 @@ class necromancer_scaling : public UnitScript
             if (info->Id == row.id && index == row.effect)
             {
                 AscensionBattlegroundCombat::StatTermReader const terms(player, info, index);
-                float sp = float(row.healing ? terms.HealingPower(SpellSchoolMask(row.school))
-                                             : terms.SpellPower(SpellSchoolMask(row.school)));
+                float sp = 0.0f;
+                if (info->Id == 504022 && caster != player)
+                    sp = float(caster->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_DAMAGE_DONE,
+                                                                      SpellSchoolMask(row.school)) +
+                               caster->GetTotalAuraModifierByMiscMask(SPELL_AURA_ASCENSION_MOD_SPELL_POWER_FLAT,
+                                                                      SpellSchoolMask(row.school)));
+                else
+                    sp = float(row.healing ? terms.HealingPower(SpellSchoolMask(row.school))
+                                           : terms.SpellPower(SpellSchoolMask(row.school)));
                 float coefficient = row.sp * 100.0f;
                 player->ApplySpellMod(info->Id, SPELLMOD_BONUS_MULTIPLIER, coefficient);
                 value += std::max(0.0f, sp) * coefficient / 100.0f + terms.Stat(STAT_INTELLECT) * row.intellect +
@@ -545,13 +562,13 @@ class necromancer_scaling : public UnitScript
     {
         if (Player* player = Owner(attacker))
             if (info && info->SpellFamilyName == 29 && !info->HasAttribute(SPELL_ATTR4_IGNORE_DAMAGE_TAKEN_MODIFIERS))
-                damage = int32(damage * Factor(player, target, info, false) * Mark(target, attacker));
+                damage = int32(damage * Factor(player, target, info, false, attacker == player) * Mark(target, attacker));
     }
     void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* info) override
     {
         if (Player* player = Owner(attacker))
             if (info && info->SpellFamilyName == 29 && !info->HasAttribute(SPELL_ATTR4_IGNORE_DAMAGE_TAKEN_MODIFIERS))
-                damage = uint32(damage * Factor(player, target, info, true));
+                damage = uint32(damage * Factor(player, target, info, true, attacker == player));
     }
     void OnBeforeRollMeleeOutcomeAgainst(Unit const* attacker, Unit const*, WeaponAttackType,
                                          int32&, int32&, int32&,

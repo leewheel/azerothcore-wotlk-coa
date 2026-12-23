@@ -1,10 +1,13 @@
 #ifndef MOD_COA_RAID_DIFFICULTY_WORLD_BOSS_INSTANCE_H
 #define MOD_COA_RAID_DIFFICULTY_WORLD_BOSS_INSTANCE_H
 
+#include "AscensionRaidReleasePolicy.h"
+#include "AscensionWorldBossLoot.h"
 #include "Chat.h"
 #include "Creature.h"
 #include "GameObject.h"
 #include "GameObjectScript.h"
+#include "Group.h"
 #include "InstanceSaveMgr.h"
 #include "Item.h"
 #include "LootMgr.h"
@@ -51,7 +54,8 @@ namespace coa_world_boss_instance
         float arrivalLift = 20.0f;
     };
 
-    inline void GiveOrMail(Player* player, std::string const& sender, uint32 item, uint32 count)
+    inline void GiveOrMail(Player* player, std::string const& sender, uint32 item, uint32 count,
+        CharacterDatabaseTransaction& trans)
     {
         ItemPosCountVec dest;
         uint32 noSpace = 0;
@@ -62,8 +66,7 @@ namespace coa_world_boss_instance
         count = noSpace;
         if (!count)
             return;
-        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
-        //By leewheel 2026年11月12日 玩家可见文本中文化
+        //By leewheel 2026年11月12日 玩家可见文本中文化（20261223 合并上游：trans 已提升为函数参数）
         MailDraft draft(sender, "你的背包已满，这部分奖励已通过邮件寄给你。");
         //End By leewheel
         if (Item* mailed = Item::CreateItem(item, count, player))
@@ -72,7 +75,40 @@ namespace coa_world_boss_instance
             draft.AddItem(mailed);
         }
         draft.SendMailTo(trans, MailReceiver(player), MailSender(MAIL_NORMAL, 0, MAIL_STATIONERY_GM));
+    }
+
+    inline void RewardKill(Player* player, InstanceSave* save, std::string const& sender)
+    {
+        if (player->HasPendingBind())
+            return;
+        if (save)
+        {
+            InstancePlayerBind* bind = sInstanceSaveMgr->PlayerGetBoundInstance(player->GetGUID(),
+                save->GetMapId(), save->GetDifficulty());
+            if (bind && bind->perm)
+                return;
+        }
+
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        GiveOrMail(player, sender, ITEM_RUNE_OF_ASCENSION, RUNES, trans);
+        GiveOrMail(player, sender, ITEM_BAZAAR_TOKEN, urand(TOKENS_MIN, TOKENS_MAX), trans);
+        GiveOrMail(player, sender, ITEM_TREASURES_OF_AZEROTH, 1, trans);
+        player->SaveInventoryAndGoldToDB(trans);
+        if (save)
+        {
+            WorldPacket data(SMSG_INSTANCE_SAVE_CREATED, 4);
+            data << uint32(0);
+            player->SendDirectMessage(&data);
+            sInstanceSaveMgr->PlayerBindToInstance(player->GetGUID(), save, true, player, trans);
+        }
         CharacterDatabase.CommitTransaction(trans);
+    }
+
+    inline bool IsNormalRaid(Player* player)
+    {
+        Group const* group = player->GetGroup();
+        return player->GetRaidDifficulty() == RAID_DIFFICULTY_10MAN_NORMAL &&
+            (!group || group->GetRaidDifficulty() == RAID_DIFFICULTY_10MAN_NORMAL);
     }
 
     class go_altar : public GameObjectScript
@@ -101,12 +137,17 @@ namespace coa_world_boss_instance
             if (action != GOSSIP_ACTION_INFO_DEF + 1 || !player->IsAlive())
                 return true;
             // Only Normal is open for now: Heroic, Mythic and Ascended (raid difficulties 1-3) are refused.
-            if (player->GetRaidDifficulty() != RAID_DIFFICULTY_10MAN_NORMAL)
+            if (!IsNormalRaid(player))
             {
                 //By leewheel 2026年11月12日 中文化
                 ChatHandler(player->GetSession()).SendNotification("{} 目前只接受普通难度。",
                     _config.boss);
                 //End By leewheel
+                return true;
+            }
+            if (!player->IsGameMaster() && !RaidRelease::IsRaidReleased(_config.bossMap, RaidRelease::ReleasedStage()))
+            {
+                ChatHandler(player->GetSession()).SendNotification("{} is not available yet.", _config.boss);
                 return true;
             }
             player->TeleportTo(_config.bossMap, _config.entrance.GetPositionX(), _config.entrance.GetPositionY(),
@@ -173,20 +214,7 @@ namespace coa_world_boss_instance
             InstanceSave* save = instance ? sInstanceSaveMgr->GetInstanceSave(instance->GetInstanceId()) : nullptr;
             map->DoForAllPlayers([&sender, save](Player* player)
             {
-                if (save)
-                {
-                    InstancePlayerBind* bind = sInstanceSaveMgr->PlayerGetBoundInstance(player->GetGUID(),
-                        save->GetMapId(), save->GetDifficulty());
-                    if (bind && bind->perm)
-                        return;
-                    WorldPacket data(SMSG_INSTANCE_SAVE_CREATED, 4);
-                    data << uint32(0);
-                    player->SendDirectMessage(&data);
-                    sInstanceSaveMgr->PlayerBindToInstance(player->GetGUID(), save, true, player);
-                }
-                GiveOrMail(player, sender, ITEM_RUNE_OF_ASCENSION, RUNES);
-                GiveOrMail(player, sender, ITEM_BAZAAR_TOKEN, urand(TOKENS_MIN, TOKENS_MAX));
-                GiveOrMail(player, sender, ITEM_TREASURES_OF_AZEROTH, 1);
+                RewardKill(player, save, sender);
             });
         }
 
@@ -216,6 +244,7 @@ namespace coa_world_boss_instance
     inline void AddScripts(char const* altar, char const* leave, char const* death,
         Config const& config)
     {
+        AscensionWorldBossLoot::DropNoRelics(config.bossEntry);
         new go_altar(altar, config);
         new go_exit(leave, config);
         new boss_death(death, config);

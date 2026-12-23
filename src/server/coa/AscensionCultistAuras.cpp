@@ -28,6 +28,21 @@ void Immunity(Player* player, uint32 source, std::initializer_list<uint32> mecha
     for (uint32 mechanic : mechanics)
         player->ApplySpellImmune(source, IMMUNITY_MECHANIC, mechanic, apply);
 }
+uint32 EmbraceTheVoidAbsorb(Player const* player, AuraEffect* effect, uint32 damage)
+{
+    AuraEffect* budgetEffect = effect->GetBase()->GetEffect(EFFECT_1);
+    AuraEffect* recordedEffect = effect->GetBase()->GetEffect(EFFECT_2);
+    uint32 budget = std::max(0, budgetEffect->GetAmount());
+    uint32 covered = std::min(budget, damage);
+    uint32 health = player->GetHealth();
+    uint32 absorbed = covered >= health ? covered - health + 1 : 0;
+    budgetEffect->SetAmount(budget - covered);
+    int64 recorded = int64(recordedEffect->GetAmount()) + covered;
+    recordedEffect->SetAmount(int32(std::min<int64>(INT32_MAX, recorded)));
+    if (covered == budget)
+        effect->SetAmount(absorbed);
+    return absorbed;
+}
 class aura_ascension_cultist_lifecycle : public AuraScript
 {
     PrepareAuraScript(aura_ascension_cultist_lifecycle);
@@ -63,8 +78,6 @@ class aura_ascension_cultist_lifecycle : public AuraScript
                 for (uint32 other : family)
                     if (other != id)
                         target->RemoveAurasDueToSpell(other, player->GetGUID());
-        if (id == BlackBlood && GetEffect(EFFECT_0))
-            Copy(player, target, 570263, std::max(0, GetEffect(EFFECT_0)->GetAmount()));
         if (id == 800432)
         {
             Cast(player, target, 802789);
@@ -76,9 +89,6 @@ class aura_ascension_cultist_lifecycle : public AuraScript
             Cast(player, target, 520498);
         if (id == 807216)
             Cast(player, target, 807854);
-        if (id == 520450 || id == 520497)
-            if (AuraEffect* tick = GetEffect(EFFECT_0))
-                tick->SetCritChance(player->GetFloatValue(PLAYER_SPELL_CRIT_PERCENTAGE1 + SPELL_SCHOOL_SHADOW));
         if (id == 806039)
             Cast(player, target, 520418);
         if (id == 582591 && (mode & AURA_EFFECT_HANDLE_REAPPLY))
@@ -276,15 +286,7 @@ class aura_ascension_cultist_lifecycle : public AuraScript
         Player* player = Owner(GetCaster());
         if (!player || GetId() != 582591)
             return;
-        uint32 budget = std::max(0, GetEffect(EFFECT_1)->GetAmount());
-        uint32 covered = std::min(budget, damage.GetDamage());
-        uint32 health = player->GetHealth();
-        amount = covered >= health ? covered - health + 1 : 0;
-        GetEffect(EFFECT_1)->SetAmount(budget - covered);
-        int64 recorded = int64(GetEffect(EFFECT_2)->GetAmount()) + covered;
-        GetEffect(EFFECT_2)->SetAmount(int32(std::min<int64>(INT32_MAX, recorded)));
-        if (covered == budget)
-            effect->SetAmount(amount);
+        amount = EmbraceTheVoidAbsorb(player, effect, damage.GetDamage());
     }
     void AfterAbsorb(AuraEffect*, DamageInfo& damage, uint32& amount)
     {
@@ -335,8 +337,28 @@ class aura_ascension_cultist_lifecycle : public AuraScript
             OnEffectPeriodic += AuraEffectPeriodicFn(aura_ascension_cultist_lifecycle::Tick, EFFECT_ALL, SPELL_AURA_ANY);
     }
 };
+class cultist_embrace_the_void_fall : public PlayerScript
+{
+public:
+    cultist_embrace_the_void_fall() : PlayerScript("cultist_embrace_the_void_fall",
+        {PLAYERHOOK_ON_MODIFY_ENVIRONMENTAL_DAMAGE}) { }
+    void OnPlayerModifyEnvironmentalDamage(Player* player, uint32 type, uint32& damage, uint32& absorb) override
+    {
+        if (type != DAMAGE_FALL || !damage || !player->IsAlive() || Owner(player) != player)
+            return;
+        AuraEffect* effect = player->GetAuraEffect(582591, EFFECT_0, player->GetGUID());
+        if (!effect)
+            return;
+        uint32 absorbed = EmbraceTheVoidAbsorb(player, effect, damage);
+        damage -= absorbed;
+        absorb += absorbed;
+        if (effect->GetAmount() >= 0)
+            effect->GetBase()->Remove(AURA_REMOVE_BY_ENEMY_SPELL);
+    }
+};
 }
 void AddSC_AscensionCultistAuras()
 {
     RegisterSpellScript(aura_ascension_cultist_lifecycle);
+    new cultist_embrace_the_void_fall();
 }

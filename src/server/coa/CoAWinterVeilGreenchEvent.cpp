@@ -9,6 +9,7 @@
 #include "CreatureAI.h"
 #include "DBCStores.h"
 #include "GameEventMgr.h"
+#include "GameEventScript.h"
 #include "GameTime.h"
 #include "Log.h"
 #include "StringFormat.h"
@@ -23,6 +24,7 @@
 #include <shared_mutex>
 #include "TemporarySummon.h"
 #include "WorldScript.h"
+#include "WorldState.h"
 #include <cmath>
 #include <mutex>
 
@@ -33,7 +35,8 @@ namespace
 {
 constexpr uint8 SAY_WINTER_ARRIVAL = 0;
 constexpr uint32 SCHEDULE_CHECK_MS = 10000;
-constexpr std::time_t LATE_LANDING_SECONDS = 60;
+constexpr uint32 WORLD_STATE_LAST_DEFEAT = 20140;
+constexpr std::time_t LANDING_RETRY_SECONDS = 60;
 constexpr uint32 PIN_CACHE_ID = 9426000;
 constexpr uint32 PIN_FLAGS = 0x10;
 constexpr uint32 PIN_CHECK_MS = 1000;
@@ -104,6 +107,23 @@ void Announce(std::string const& text)
     ChatHandler(nullptr).SendWorldText("{}", text);
 }
 
+ObjectGuid& LeavingGuid()
+{
+    static ObjectGuid guid;
+    return guid;
+}
+
+std::time_t NextLanding(Settings const& settings, std::time_t now)
+{
+    std::time_t lastDefeat = std::time_t(sWorldState->getWorldState(WORLD_STATE_LAST_DEFEAT));
+    if (lastDefeat > now)
+    {
+        lastDefeat = now;
+        sWorldState->setWorldState(WORLD_STATE_LAST_DEFEAT, uint64(now));
+    }
+    return CoAGreench::NextLanding(now, lastDefeat, settings.respawnSeconds);
+}
+
 Creature* Land(Settings const& settings)
 {
     if (FindActiveBoss())
@@ -163,9 +183,14 @@ Creature* Land(Settings const& settings)
 }
 }
 
+void Greench::RecordDefeat()
+{
+    sWorldState->setWorldState(WORLD_STATE_LAST_DEFEAT, uint64(GameTime::GetGameTime().count()));
+}
+
 Creature* Greench::FindActiveBoss()
 {
-    ActiveBoss const& active = Active();
+    ActiveBoss const active = Active().Get();
     if (!active.guid)
         return nullptr;
     Map* map = sMapMgr->FindBaseNonInstanceMap(active.mapId);
@@ -194,56 +219,66 @@ public:
         _timer = 0;
 
         Settings const settings = LoadSettings();
-        std::time_t const now = std::time_t(GameTime::GetGameTime().count());
-        bool const mayLand = CoAGreench::MayLandOnSchedule(settings.enabled,
+        bool const mayLand = CoAGreench::MayLand(settings.enabled,
             sGameEventMgr->IsActiveEvent(GAME_EVENT_WINTER_VEIL));
-        if (_pendingSlot && _pendingInterval != settings.intervalHours)
-            _pendingSlot = 0;
-        if (_pendingSlot && now >= _pendingSlot)
+        Creature* boss = FindActiveBoss();
+        if (LeavingGuid())
         {
-            bool const onTime = CoAGreench::InLandingWindow(now, _pendingSlot, LATE_LANDING_SECONDS);
-            _landedSlot = _pendingSlot;
-            _pendingSlot = 0;
-            if (mayLand && onTime)
-                Land(settings);
+            if (boss && boss->GetGUID() == LeavingGuid() && boss->AI())
+            {
+                boss->AI()->DoAction(ACTION_FLY_AWAY);
+                return;
+            }
+            LeavingGuid().Clear();
         }
+        if (!mayLand || boss)
+            return;
 
-        if (!mayLand)
+        std::time_t const now = std::time_t(GameTime::GetGameTime().count());
+        std::time_t const landing = NextLanding(settings, now);
+        if (now >= landing)
         {
-            _pendingSlot = 0;
+            if (now >= _retryAt && !Land(settings))
+                _retryAt = now + LANDING_RETRY_SECONDS;
             return;
         }
-
-        std::time_t const currentSlot = CoAGreench::CurrentSlot(now, settings.intervalHours);
-        if (currentSlot != _landedSlot && CoAGreench::InLandingWindow(now, currentSlot, LATE_LANDING_SECONDS))
+        if (now >= CoAGreench::AnnounceTime(landing, settings.warningMinutes) && landing != _announcedLanding)
         {
-            _landedSlot = currentSlot;
-            Land(settings);
-        }
-
-        std::time_t const slot = CoAGreench::NextSlot(now, settings.intervalHours);
-        if (now >= CoAGreench::AnnounceTime(slot, settings.warningMinutes))
-        {
-            if (slot != _pendingSlot && slot != _landedSlot)
-            {
-                _pendingSlot = slot;
-                _pendingInterval = settings.intervalHours;
-            }
-            if (slot != _announcedSlot && !FindActiveBoss())
-            {
-                _announcedSlot = slot;
-                Announce(WarningText(uint32((slot - now + 59) / 60)));
-            }
+            _announcedLanding = landing;
+            Announce(WarningText(uint32((landing - now + 59) / 60)));
         }
     }
 
 private:
     uint32 _timer = 0;
     uint32 _pinTimer = 0;
-    std::time_t _announcedSlot = 0;
-    std::time_t _pendingSlot = 0;
-    uint32 _pendingInterval = 0;
-    std::time_t _landedSlot = 0;
+    std::time_t _announcedLanding = 0;
+    std::time_t _retryAt = 0;
+};
+
+class winter_veil_greench_event : public GameEventScript
+{
+public:
+    winter_veil_greench_event() : GameEventScript("winter_veil_greench_event",
+        { GAMEEVENTHOOK_ON_START, GAMEEVENTHOOK_ON_STOP }) { }
+
+    void OnStart(uint16 eventId) override
+    {
+        if (eventId != GAME_EVENT_WINTER_VEIL)
+            return;
+        if (Creature* boss = FindActiveBoss())
+            if (boss->GetGUID() == LeavingGuid() && boss->AI())
+                boss->AI()->DoAction(ACTION_STAY);
+        LeavingGuid().Clear();
+    }
+
+    void OnStop(uint16 eventId) override
+    {
+        if (eventId != GAME_EVENT_WINTER_VEIL)
+            return;
+        Creature* boss = FindActiveBoss();
+        LeavingGuid() = boss ? boss->GetGUID() : ObjectGuid::Empty;
+    }
 };
 
 class winter_veil_greench_commands : public CommandScript
@@ -259,6 +294,8 @@ public:
             { "melee",      HandleTuneMelee,      SEC_GAMEMASTER, Console::Yes },
             { "respawn",    HandleTuneRespawn,    SEC_GAMEMASTER, Console::Yes },
             { "spells",     HandleTuneSpells,     SEC_GAMEMASTER, Console::Yes },
+            { "return",     HandleTuneReturn,     SEC_GAMEMASTER, Console::Yes },
+            { "enable",     HandleTuneEnable,     SEC_GAMEMASTER, Console::Yes },
         };
         static ChatCommandTable greenchTable =
         {
@@ -299,11 +336,13 @@ public:
     {
         Settings const settings = LoadSettings();
         std::time_t const now = std::time_t(GameTime::GetGameTime().count());
-        std::time_t const slot = CoAGreench::NextSlot(now, settings.intervalHours);
+        //By leewheel 20261223 合并上游：改按战败后重降落时间计算，保留中文提示
+        std::time_t const landing = NextLanding(settings, now);
         handler->PSendSysMessage("绿皮怪：{} | 冬幕节{} | 下次降临还有 {} 分钟 | 最少玩家数 {}。",
             settings.enabled ? "已启用" : "已停用",
             sGameEventMgr->IsActiveEvent(GAME_EVENT_WINTER_VEIL) ? "进行中" : "未开启",
-            uint32((slot - now + 59) / 60), settings.minPlayers);
+            uint32((std::max(landing, now) - now + 59) / 60), settings.minPlayers);
+        //End By leewheel
         if (Creature* boss = FindActiveBoss())
             handler->PSendSysMessage("当前绿皮怪：阶段 {}，生命 {}/{} ({:.1f}%)。", boss->AI()->GetData(DATA_PHASE),
                 boss->GetHealth(), boss->GetMaxHealth(), boss->GetHealthPct());
@@ -321,6 +360,7 @@ public:
             return true;
         }
         boss->AI()->DoAction(ACTION_DESPAWN);
+        RecordDefeat();
         handler->SendSysMessage("绿皮怪已经离开。");
         return true;
     }
@@ -353,6 +393,25 @@ public:
         ClearRespawnSecondsOverride() = seconds;
         handler->PSendSysMessage("绿皮怪消失后，场地周围的生物将在 {} 秒后刷新。",
             LoadSettings().clearRespawnSeconds);
+        return true;
+    }
+
+    static bool HandleTuneReturn(ChatHandler* handler, uint32 seconds)
+    {
+        RespawnSecondsOverride() = std::min<uint32>(seconds, DAY);
+        //By leewheel 20261223 合并上游后汉化玩家可见提示
+        handler->PSendSysMessage("绿皮怪在被击败后 {} 秒再次降临。", LoadSettings().respawnSeconds);
+        //End By leewheel
+        return true;
+    }
+
+    static bool HandleTuneEnable(ChatHandler* handler, bool enable)
+    {
+        EnabledOverride() = enable;
+        //By leewheel 20261223 合并上游后汉化玩家可见提示
+        handler->PSendSysMessage("冬幕节期间绿皮怪留在冬泉谷：{}。",
+            LoadSettings().enabled ? "是" : "否");
+        //End By leewheel
         return true;
     }
 
@@ -468,6 +527,7 @@ void AddSC_CoAWinterVeilGreench()
         ITEM_RED_CHRISTMAS_VESTMENTS, ITEM_GREEN_CHRISTMAS_VESTMENTS })
         Ascension::ClientItemPatches::Instance().Register(item);
     new winter_veil_greench_schedule();
+    new winter_veil_greench_event();
     new winter_veil_greench_pin();
     new winter_veil_greench_map_leave();
     new winter_veil_greench_commands();

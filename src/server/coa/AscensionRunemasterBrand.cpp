@@ -1,7 +1,9 @@
 /* Copyright (C) 2016+ AzerothCore, GNU AGPL v3. */
 
 #include "AscensionRunemasterBrand.h"
+#include "GameTime.h"
 #include "Player.h"
+#include "Random.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
@@ -9,6 +11,7 @@
 #include "SpellMgr.h"
 #include "SpellScript.h"
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <set>
 
@@ -29,6 +32,11 @@ constexpr uint32 SPELL_ICE_ENGRAVING = 653266;
 constexpr uint32 SPELL_ICE_ENGRAVING_STRIKE = 653217;
 constexpr uint32 SPELL_ARCANE_ENGRAVING = 653267;
 constexpr uint32 SPELL_ARCANE_ENGRAVING_MARK = 653263;
+constexpr uint32 SPELL_AIR_ENGRAVING_DAMAGE = 653226;
+constexpr uint32 SPELL_EARTH_ENGRAVING_DAMAGE = 653272;
+constexpr uint32 SPELL_WATER_ENGRAVING_FROST = 712492;
+constexpr uint32 SPELL_ARCANE_ENGRAVING_STORED_HEALING = 712493;
+constexpr uint32 SPELL_CONVERGENCE_DAMAGE = 560241;
 
 struct WeaponEngraving
 {
@@ -287,6 +295,7 @@ void ApplyGenesisContracts(SpellInfo* info)
         info->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
         info->AttributesEx4 |= SPELL_ATTR4_IGNORE_DAMAGE_TAKEN_MODIFIERS;
         info->AscensionInheritsResolvedAmount = true;
+        info->AscensionInheritsPowerScaling = true;
         info->Effects[EFFECT_0].BonusMultiplier = 0.0f;
     }
 }
@@ -304,9 +313,107 @@ void ApplyFrigidFusionContracts(SpellInfo* info)
     {
         info->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
         info->AscensionInheritsResolvedAmount = true;
+        info->AscensionInheritsPowerScaling = true;
         info->Effects[EFFECT_0].BonusMultiplier = 0.0f;
     }
 }
+
+enum class WeaponHand
+{
+    Main,
+    Off,
+    None
+};
+
+ObjectGuid EquippedWeaponGuid(Player const* player, uint8 slot)
+{
+    Item const* weapon = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+    return weapon ? weapon->GetGUID() : ObjectGuid::Empty;
+}
+
+WeaponHand HandOfEngraving(Player const* player, ObjectGuid engravedWeapon)
+{
+    if (!engravedWeapon)
+        return WeaponHand::None;
+    if (engravedWeapon == EquippedWeaponGuid(player, EQUIPMENT_SLOT_MAINHAND))
+        return WeaponHand::Main;
+    if (engravedWeapon == EquippedWeaponGuid(player, EQUIPMENT_SLOT_OFFHAND))
+        return WeaponHand::Off;
+    return WeaponHand::None;
+}
+
+WeaponHand OtherHand(WeaponHand hand)
+{
+    return hand == WeaponHand::Main ? WeaponHand::Off : WeaponHand::Main;
+}
+
+bool HasSameEngravingOnHand(Player const* player, uint32 engraving, WeaponHand hand)
+{
+    ObjectGuid const weapon = EquippedWeaponGuid(player,
+        hand == WeaponHand::Main ? EQUIPMENT_SLOT_MAINHAND : EQUIPMENT_SLOT_OFFHAND);
+    return weapon && player->GetAura(engraving, player->GetGUID(), weapon);
+}
+
+struct EngravingDraw
+{
+    ProcEventInfo const* Event = nullptr;
+    Spell const* Cast = nullptr;
+    DamageInfo const* Damage = nullptr;
+    ObjectGuid Owner;
+    ObjectGuid Victim;
+    Milliseconds Time = 0ms;
+    WeaponAttackType AttackType = BASE_ATTACK;
+    WeaponHand Hand = WeaponHand::None;
+
+    bool SameEvent(EngravingDraw const& other) const
+    {
+        return Event == other.Event && Cast == other.Cast && Damage == other.Damage && Owner == other.Owner &&
+            Victim == other.Victim && Time == other.Time && AttackType == other.AttackType;
+    }
+};
+
+thread_local std::array<EngravingDraw, 4> EngravingDraws;
+thread_local std::size_t NextEngravingDraw = 0;
+
+WeaponHand DrawnEngravingHand(Player const* player, ProcEventInfo& eventInfo)
+{
+    Unit const* target = eventInfo.GetActionTarget();
+    DamageInfo const* damage = eventInfo.GetDamageInfo();
+    EngravingDraw draw{&eventInfo, eventInfo.GetProcSpell(), damage, player->GetGUID(),
+        target ? target->GetGUID() : ObjectGuid::Empty, GameTime::GetGameTimeMS(),
+        damage ? damage->GetAttackType() : BASE_ATTACK};
+    for (EngravingDraw const& made : EngravingDraws)
+        if (made.Hand != WeaponHand::None && made.SameEvent(draw))
+            return made.Hand;
+    draw.Hand = urand(0, 1) ? WeaponHand::Off : WeaponHand::Main;
+    EngravingDraws[NextEngravingDraw] = draw;
+    NextEngravingDraw = (NextEngravingDraw + 1) % EngravingDraws.size();
+    return draw.Hand;
+}
+
+bool IsWeaponEngravingPayload(uint32 spellId)
+{
+    switch (spellId)
+    {
+        case SPELL_FIREBRAND:
+        case SPELL_WATER_ENGRAVING_DRAIN:
+        case SPELL_ICE_ENGRAVING_STRIKE:
+        case SPELL_ARCANE_ENGRAVING_MARK:
+        case SPELL_AIR_ENGRAVING_DAMAGE:
+        case SPELL_EARTH_ENGRAVING_DAMAGE:
+        case SPELL_WATER_ENGRAVING_FROST:
+        case SPELL_ARCANE_ENGRAVING_STORED_HEALING:
+        case SPELL_CONVERGENCE_DAMAGE:
+            return true;
+        default:
+            return false;
+    }
+}
+}
+
+void ForgetRunemasterEngravingDraws()
+{
+    EngravingDraws.fill(EngravingDraw());
 }
 
 void TriggerRunemasterWeaponEngravings(Unit* caster, Unit* target)
@@ -314,6 +421,24 @@ void TriggerRunemasterWeaponEngravings(Unit* caster, Unit* target)
     for (WeaponEngraving const& engraving : WeaponEngravings)
         if (target->IsAlive() && caster->HasAura(engraving.Aura, caster->GetGUID()))
             caster->CastSpell(target, engraving.Effect, TRIGGERED_FULL_MASK);
+}
+
+bool RunemasterEngravingRollsForDamageHand(Aura const* engraving, ProcEventInfo& eventInfo)
+{
+    if (SpellInfo const* spell = eventInfo.GetSpellInfo())
+    {
+        if (spell->Id == SPELL_GENESIS_DAMAGE)
+            return false;
+        if (IsWeaponEngravingPayload(spell->Id) &&
+            (!eventInfo.GetProcSpell() || eventInfo.GetProcSpell()->IsTriggered()))
+            return false;
+    }
+    Player const* player = engraving->GetUnitOwner()->ToPlayer();
+    WeaponHand const engravedHand = player ? HandOfEngraving(player, engraving->GetCastItemGUID()) : WeaponHand::None;
+    if (engravedHand == WeaponHand::None)
+        return true;
+    return !HasSameEngravingOnHand(player, engraving->GetId(), OtherHand(engravedHand)) ||
+        DrawnEngravingHand(player, eventInfo) == engravedHand;
 }
 
 void ApplyAscensionRunemasterBrandContracts(SpellInfo* info)

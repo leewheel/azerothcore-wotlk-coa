@@ -919,10 +919,11 @@ Bloodforged.HighRiskEliteRespawnMinutes = "45 60"
 #                     the elite rules: Bloodforged.EliteEpicPercent, Bloodforged.EliteHeroicUpgradePercent,
 #                     the elite Ephemeral Key chance and elite Marks of War. Every other elite drops like a
 #                     normal mob. The default lists Ascension's High-Risk elites (Scarlet Master Smith and
-#                     Skinner, Cult of the Damned, Azshara, Silithus and elemental elites, 918530-919450).
-#        Default:     "918530 918547 918550 918555 918562 918563 918578 918588 918589 918590 918591 918647 918648 918690 919448 919450"
+#                     Skinner, Cult of the Damned, Azshara, Silithus and elemental elites, and the
+#                     other refinery guards).
+#        Default:     "110941 911881 911882 918530 918547 918550 918555 918562 918563 918578 918588 918589 918590 918591 918647 918648 918690 919448 919450 997440"
 
-Bloodforged.HighRiskEliteEntries = "918530 918547 918550 918555 918562 918563 918578 918588 918589 918590 918591 918647 918648 918690 919448 919450"
+Bloodforged.HighRiskEliteEntries = "110941 911881 911882 918530 918547 918550 918555 918562 918563 918578 918588 918589 918590 918591 918647 918648 918690 919448 919450 997440"
 
 #    Bloodforged.EndgameRareMinRequiredLevel
 #        Description: In the level 60 zones listed under Bloodforged.Level60EndgameZonesOnly, rare and
@@ -1124,8 +1125,8 @@ Ascension.PrestigiousCache.TbcStages = 0
 #                     releases the stages before it:
 #                     0 - normal dungeons only
 #                     1 - Heroic Dungeons
-#                     2 - Mythic Dungeons
-#                     3 - Zul'Gurub and the world boss Setis (map 880)
+#                     2 - Mythic Dungeons and the world bosses Setis (map 880) and Azuregos (map 881)
+#                     3 - Zul'Gurub
 #                     4 - Molten Core and the world boss Korrim Snowgrave (map 889)
 #                     5 - Onyxia's Lair
 #                     6 - Blackwing Lair
@@ -1597,7 +1598,7 @@ CoA.Ping.MaxPointDistance = 300
 
 #By leewheel 20261215 合并上游：冬幕节世界 BOSS「可憎的格林奇」（冬泉谷）配置段，注释已汉化
 # 冬幕节期间（游戏事件 2）格林奇世界 BOSS 出现在冬泉谷。
-# Enable：设为 1 时，冬幕节期间每隔 IntervalHours 小时降落一次。
+# Enable：设为 1 时，冬幕节期间格林奇留在冬泉谷；冬幕节结束后若无战斗进行他会飞走。
 # GM 随时可用 .greench start 强制召唤。
 CoA.WinterVeilGreench.Enable = 1
 #By leewheel 20261216 合并上游：格林奇血量下调 15%（f17de164d1），保留中文注释、吸收上游数值
@@ -1608,13 +1609,11 @@ CoA.WinterVeilGreench.HealthPerExtraPlayer = 1080065
 # MinPlayers：战斗按至少这么多玩家设计，生命值不会低于此下限。
 #End By leewheel
 CoA.WinterVeilGreench.MinPlayers = 10
-# WarningMinutes：降落前多少分钟发出全服公告。
+#By leewheel 20261223 合并上游：改按战败后重降落计时，吸收 RespawnMinutes 替换旧 IntervalHours/DespawnMinutes
+# WarningMinutes：被击败后再次降临前多少分钟发出全服公告。
 CoA.WinterVeilGreench.WarningMinutes = 20
-# IntervalHours：两次降落的间隔小时数，从服务器时间午夜起算（3 = 00:00、03:00、06:00 ……）。必须是 24 的约数
-# （1、2、3、4、6、8、12 或 24）；其他值一律回退为 3。
-CoA.WinterVeilGreench.IntervalHours = 3
-# DespawnMinutes：格林奇降落无人开打后，等待多少分钟离开。
-CoA.WinterVeilGreench.DespawnMinutes = 60
+# RespawnMinutes：格林奇被击败或用 .greench despawn 移除后多少分钟再次降临；击败时间跨重启保留。
+CoA.WinterVeilGreench.RespawnMinutes = 60
 # Arena：格林奇的降落坐标，格式「地图 x y z 朝向」（冬泉谷 凯尔瑟利尔湖）。
 CoA.WinterVeilGreench.Arena = "1 6514.18 -3990.95 658.42 1.38"
 # GreatfatherWinter：圣诞老人站立的位置，格式「x y z 朝向」。
@@ -1634,4 +1633,19 @@ CoA.WinterVeilGreench.ArenaRadius = 85
 CoA.WinterVeilGreench.ClearRadius = 100
 # ClearRespawnMinutes：格林奇离开（被击败、死亡或自行离开）后多少分钟这些生物重新刷新。
 CoA.WinterVeilGreench.ClearRespawnMinutes = 5
+#End By leewheel
+
+#By leewheel 20261223 合并上游：专精拾取配置段，注释汉化
+# CoA 专精拾取：宝箱与战利品按 coa_spec_loot_profile（属性权重、职责、护甲类型、武器风格）
+# 为当前专精挑选装备。全部支持重载；执行 .specloot reload 重新读取表。
+# Enable：设为 0 时回退到专精主属性。
+CoA.SpecLoot.Enable = 1
+# SpellPowerChance：按专精法术学派挑选装备的百分比（法伤专精拿法伤装备，攻强专精拿非法伤装备）。
+CoA.SpecLoot.SpellPowerChance = 90
+# TankStatChance：坦克装备带有防御、躲闪、招架或格挡属性的挑选百分比。
+CoA.SpecLoot.TankStatChance = 75
+# HealerStatChance：治疗装备带有精神或每 5 秒回蓝属性的挑选百分比。
+CoA.SpecLoot.HealerStatChance = 75
+# FitnessBand：属性契合度落在该比例内的装备保留在候选池（1.0 表示只取最优）。
+CoA.SpecLoot.FitnessBand = 0.6
 #End By leewheel

@@ -269,6 +269,7 @@ void WorldConfig::BuildConfigCache()
     SetConfigValue<bool>(CONFIG_CHAT_FILTER_EMOTE, "ChatFilter.Emote", false);
 
     SetConfigValue<bool>(CONFIG_ACCOUNT_WIDE_FRIENDS, "Social.AccountWideFriends", false, ConfigValueCache::Reloadable::No);
+    SetConfigValue<bool>(CONFIG_REALID_FRIENDS, "Social.RealIdFriends", false, ConfigValueCache::Reloadable::No);
     SetConfigValue<bool>(CONFIG_ALLOW_TWO_SIDE_ACCOUNTS, "AllowTwoSide.Accounts", true);
     SetConfigValue<bool>(CONFIG_ALLOW_TWO_SIDE_INTERACTION_CALENDAR, "AllowTwoSide.Interaction.Calendar", false);
     SetConfigValue<bool>(CONFIG_ALLOW_TWO_SIDE_INTERACTION_CHAT, "AllowTwoSide.Interaction.Chat", false);
@@ -464,6 +465,8 @@ void WorldConfig::BuildConfigCache()
     SetConfigValue<uint32>(CONFIG_EVENT_ANNOUNCE, "Event.Announce", 0);
 
     SetConfigValue<float>(CONFIG_CREATURE_LEASH_RADIUS, "CreatureLeashRadius", 50.0f);
+    SetConfigValue<uint32>(CONFIG_CREATURE_ZONE_LEASH, "CreatureZoneLeash", 1, ConfigValueCache::Reloadable::Yes,
+        [](uint32 const& value) { return value <= 2; }, "<= 2");
     SetConfigValue<float>(CONFIG_CREATURE_FAMILY_FLEE_ASSISTANCE_RADIUS, "CreatureFamilyFleeAssistanceRadius", 30.0f);
     SetConfigValue<float>(CONFIG_CREATURE_FAMILY_ASSISTANCE_RADIUS, "CreatureFamilyAssistanceRadius", 10.0f);
     SetConfigValue<uint32>(CONFIG_CREATURE_FAMILY_ASSISTANCE_DELAY, "CreatureFamilyAssistanceDelay", 2000);

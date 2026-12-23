@@ -1,5 +1,6 @@
 /* Copyright (C) 2016+ AzerothCore, GNU AGPL v3. */
 
+#include "AscensionSmartHeal.h"
 #include "AscensionWitchDoctorCompletion.h"
 #include "Creature.h"
 #include "DBCStores.h"
@@ -208,7 +209,7 @@ void Summon(Player* player, uint32 spell, Unit* target, Position const& location
         entry = NpcMarionette;
     if (!entry)
         return;
-    uint32 count = spell == CallSseratus ? 4 + (player->HasAura(SerpentHandler) ? 2 : 0) : spell == Marionette ? 5 : 1;
+    uint32 count = spell == CallSseratus ? 5 + (player->HasAura(SerpentHandler) ? 2 : 0) : spell == Marionette ? 5 : 1;
     if (spell == Mimic)
         count = uint32(std::max(1, info->Effects[EFFECT_2].CalcValue(player)));
     int32 duration = spell == SpiritLink ? sSpellMgr->GetSpellInfo(LinkTimer)->GetDuration() : info->GetDuration();
@@ -340,8 +341,6 @@ class npc_ascension_witch_doctor : public ScriptedAI
             _timer = 2000;
         if (me->GetEntry() == NpcCleanse)
             _timer = 3000;
-        if (me->GetEntry() == NpcSerpent || me->GetEntry() == NpcMassSerpent || me->GetEntry() == NpcViper)
-            _timer = WardAttackInterval();
     }
     void RunAwayFrom(Player* player)
     {
@@ -521,12 +520,15 @@ class npc_ascension_witch_doctor : public ScriptedAI
                 if (entry == NpcViper && roll_chance_f(sSpellMgr->GetSpellInfo(ViperProc)->ProcChance +
                                                        player->GetRatingBonusValue(CR_CRIT_RANGED)))
                     me->CastSpell(target, ViperFire, true, nullptr, nullptr, _owner);
+                _timer = WardAttackInterval();
             }
-            _timer = WardAttackInterval();
+            else
+                _timer = 200;
         }
         if (entry == NpcHealing)
         {
-            for (Unit* ally : Allies(player, me, 30.0f, 8))
+            for (Unit* ally : AscensionSmartHeal::CollectRaidAllies(player, me, 30.0f, 8, true,
+                     sSpellMgr->GetSpellInfo(WardHeal)))
                 me->CastSpell(ally, WardHeal, true, nullptr, nullptr, _owner);
             _timer = 2500;
         }

@@ -180,14 +180,23 @@ void GrantOath(Player* player, uint32 oath)
 {
     //By leewheel 20261206 合上游 #14973：连击链保持固定时间窗，取放誓前的剩余时长对齐，
     // 不再把整段改为固定 15 秒，避免重置玩家已累积的连击链进度。
+    //By leewheel 20261223 合并上游：吸收 Oathkeeper 誓约保持判定（keepingOath）
+    bool const keepingOath = player->HasAura(92109) || player->HasAura(803149);
+    //End By leewheel
     Aura* existing = player->GetAura(704576);
+    if (keepingOath && existing && existing->GetStackAmount() >= 10)
+        return;
     bool const hadChain = existing != nullptr;
     int32 const remaining = existing ? existing->GetDuration() : 0;
     Cast(player, player, oath);
     Cast(player, player, 704576);
-    if (hadChain)
-        if (Aura* chain = player->GetAura(704576))
+    if (Aura* chain = player->GetAura(704576))
+    {
+        if (keepingOath)
+            chain->SetDuration(std::max(remaining, chain->GetMaxDuration()));
+        else if (hadChain)
             chain->SetDuration(remaining);
+    }
     SyncOaths(player);
     //End By leewheel
 }
@@ -195,6 +204,7 @@ bool IsBreakerDamageAura(uint32 spellId)
 {
     switch (spellId)
     {
+        case 804903:
         case 804904:
         case 804922:
         case 804924:
@@ -204,6 +214,14 @@ bool IsBreakerDamageAura(uint32 spellId)
         default:
             return false;
     }
+}
+int32 OathHolyCleaveBreakerBonus(Player* player)
+{
+    Aura const* cleave = player ? player->GetAura(804903) : nullptr;
+    SpellInfo const* bonus = cleave ? sSpellMgr->GetSpellInfo(805136) : nullptr;
+    if (!bonus)
+        return 0;
+    return std::max(0, bonus->Effects[EFFECT_0].CalcValue(player)) * int32(cleave->GetStackAmount());
 }
 void ClearBreakerDamageMods(Player* player)
 {
@@ -247,6 +265,12 @@ void SyncBreakerDamageMods(Player* player, AuraEffect const* overrideEff, int32 
                 oathSum += effectAmount(aura, EFFECT_0);
             oathSum += effectAmount(aura, EFFECT_2);
         }
+    if (Aura* cleave = player->GetAura(804903))
+    {
+        if (!breakerOwner)
+            breakerOwner = cleave;
+        oathSum += OathHolyCleaveBreakerBonus(player);
+    }
     Aura* upheavalAura = player->GetAura(807764);
     int32 upheavalSum = effectAmount(upheavalAura, EFFECT_0);
     Aura* upheavalOwner = upheavalAura ? upheavalAura : breakerOwner;

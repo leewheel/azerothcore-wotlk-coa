@@ -1,6 +1,7 @@
 /* Copyright (C) 2016+ AzerothCore, GNU AGPL v3. */
 #include "AscensionPyromancer.h"
 #include "AscensionPyromancerData.h"
+#include "AscensionSmartHeal.h"
 #include "CellImpl.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
@@ -282,23 +283,7 @@ std::list<Unit*> Nearby(Unit* center, float range)
 }
 std::list<Unit*> Allies(Player* player, Unit* center, float range, uint32 count)
 {
-    auto result = Nearby(center, range);
-    if (center->IsAlive() && std::find(result.begin(), result.end(), center) == result.end())
-        result.push_back(center);
-    result.remove_if([player](Unit* unit)
-                     {
-                         return (unit != player && !player->IsInRaidWith(unit)) || !player->IsFriendlyTo(unit) ||
-                                unit->IsTotem() || unit->GetCreatureType() == CREATURE_TYPE_TOTEM;
-                     });
-    result.sort(
-        [](Unit* a, Unit* b)
-        {
-            return a->GetHealthPct() == b->GetHealthPct() ? a->GetGUID() < b->GetGUID()
-                                                          : a->GetHealthPct() < b->GetHealthPct();
-        });
-    if (count && result.size() > count)
-        result.resize(count);
-    return result;
+    return AscensionSmartHeal::CollectRaidAllies(player, center, range, count, false);
 }
 uint32 Burning(Player* player, Unit* target)
 {
@@ -348,9 +333,13 @@ void SyncBlazeHealingReduction(Player* player, Unit* target, Aura const* blaze)
 }
 namespace
 {
-std::array<uint32, 3> SpreadValueKeys(uint32 id)
+uint32 PoolTotalKey(uint32 id)
 {
-    return {704856u, id, id + 1};
+    return id + 2;
+}
+std::array<uint32, 4> SpreadValueKeys(uint32 id)
+{
+    return {704856u, id, id + 1, PoolTotalKey(id)};
 }
 SpreadEffect Snapshot(Aura const* aura)
 {
@@ -502,6 +491,17 @@ uint32 Remaining(Aura const* aura)
     uint32 ticks = 1 + (aura->GetDuration() - effect->GetPeriodicTimer()) / effect->GetAmplitude();
     return uint32(std::min<uint64>(INT32_MAX, uint64(std::max(0, effect->GetAmount())) * ticks));
 }
+uint32 FullDamage(Aura const* aura)
+{
+    AuraEffect const* effect = aura ? aura->GetEffect(0) : nullptr;
+    if (!effect || !effect->GetAmplitude())
+        return 0;
+    if (Any(aura->GetSpellInfo(), {680962, 807403, 520826}) && aura->GetEffect(EFFECT_2))
+        return uint32(std::min<uint64>(INT32_MAX,
+            std::max<uint64>(aura->GetScriptValue(PoolTotalKey(aura->GetId())), Remaining(aura))));
+    return uint32(std::min<uint64>(INT32_MAX,
+        uint64(std::max(0, effect->GetAmount())) * uint64(std::max(0, effect->GetTotalTicks()))));
+}
 void Accumulate(Player* player, Unit* target, uint32 id, uint32 total)
 {
     if (!total || !target)
@@ -520,27 +520,35 @@ void Accumulate(Player* player, Unit* target, uint32 id, uint32 total)
         }
         aura->SetScriptValue(id, total);
         aura->SetScriptValue(id + 1, ticks);
+        aura->SetScriptValue(PoolTotalKey(id), total);
     }
 }
-void AspectChain(Player* player, Unit* target, uint32 copy, uint32 damage, uint32 remaining)
+void AspectCopy(Player* player, Unit* target, uint32 copy, uint32 damage, uint64 chainId)
 {
     uint32 const next = CalculatePct(damage, Amount(504750));
     if (!next || !target || !target->IsAlive())
         return;
     auto& state = State(player);
     bool const previousEvent = state.event;
-    uint32 const previousRemaining = state.aspectRemaining;
+    uint64 const previousChain = state.aspectChain;
     state.event = true;
-    state.aspectRemaining = remaining;
+    state.aspectChain = chainId;
     Copy(player, target, copy, next);
-    state.aspectRemaining = previousRemaining;
+    state.aspectChain = previousChain;
     state.event = previousEvent;
 }
 void Aspect(Player* player, Unit* target, uint32 copy, uint32 damage, bool guaranteed)
 {
     if (!damage || !target || !target->IsAlive() || (!guaranteed && !Chance(player, 504750)))
         return;
-    AspectChain(player, target, copy, damage, 3);
+    if (!CalculatePct(damage, Amount(504750)))
+        return;
+    auto& state = State(player);
+    while (state.aspectPools.size() >= 64)
+        state.aspectPools.erase(state.aspectPools.begin());
+    uint64 const chainId = ++state.sequence;
+    state.aspectPools[chainId] = AspectPool{3, 1};
+    AspectCopy(player, target, copy, damage, chainId);
 }
 void Refresh(Player* player)
 {

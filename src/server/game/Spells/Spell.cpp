@@ -21,6 +21,7 @@
 #include "AscensionDisplayPatch.h"
 #include "AscensionGlobalCooldown.h"
 #include "AscensionPooledVitality.h"
+#include "AscensionSmartHeal.h"
 #include "BattlefieldMgr.h"
 #include "Battleground.h"
 #include "BossControlTargeting.h"
@@ -1331,10 +1332,16 @@ void Spell::SelectImplicitConeTargets(SpellEffIndex effIndex, SpellImplicitTarge
             // Other special target selection goes here
             if (uint32 maxTargets = m_spellValue->MaxAffectedTargets)
             {
-                maxTargets += m_caster->GetTotalAuraModifierByAffectMask(SPELL_AURA_MOD_MAX_AFFECTED_TARGETS, m_spellInfo);
+                int32 adjusted = int32(maxTargets) +
+                    m_caster->GetTotalAuraModifierByAffectMask(SPELL_AURA_MOD_MAX_AFFECTED_TARGETS, m_spellInfo);
+                maxTargets = adjusted > 0 ? uint32(adjusted) : 0u;
                 if (Player* modOwner = m_caster->GetSpellModOwner())
                     modOwner->ApplySpellMod(m_spellInfo->Id, SPELLMOD_MAX_TARGETS, maxTargets, this);
-                Acore::Containers::RandomResize(targets, maxTargets);
+                if (AscensionSmartHeal::IsPlayerOwnedCaster(m_caster) &&
+                    AscensionSmartHeal::IsSmartHealSpell(m_spellInfo, effMask, targetType))
+                    AscensionSmartHeal::SelectTargets(targets, maxTargets);
+                else
+                    Acore::Containers::RandomResize(targets, maxTargets);
             }
 
             for (std::list<WorldObject*>::iterator itr = targets.begin(); itr != targets.end(); ++itr)
@@ -1446,7 +1453,9 @@ void Spell::SelectImplicitAreaTargets(SpellEffIndex effIndex, SpellImplicitTarge
         // Other special target selection goes here
         if (uint32 maxTargets = m_spellValue->MaxAffectedTargets)
         {
-            maxTargets += m_caster->GetTotalAuraModifierByAffectMask(SPELL_AURA_MOD_MAX_AFFECTED_TARGETS, m_spellInfo);
+            int32 adjusted = int32(maxTargets) +
+                m_caster->GetTotalAuraModifierByAffectMask(SPELL_AURA_MOD_MAX_AFFECTED_TARGETS, m_spellInfo);
+            maxTargets = adjusted > 0 ? uint32(adjusted) : 0u;
             if (Player* modOwner = m_caster->GetSpellModOwner())
                 modOwner->ApplySpellMod(m_spellInfo->Id, SPELLMOD_MAX_TARGETS, maxTargets, this);
             if (Unit* explicitTarget = DeadExplicitCorpseEffectTarget(m_spellInfo, m_targets, effIndex))
@@ -1454,7 +1463,11 @@ void Spell::SelectImplicitAreaTargets(SpellEffIndex effIndex, SpellImplicitTarge
                 targets.remove(explicitTarget);
                 maxTargets = maxTargets ? maxTargets - 1 : 0;
             }
-            Acore::Containers::RandomResize(targets, maxTargets);
+            if (AscensionSmartHeal::IsPlayerOwnedCaster(m_caster) &&
+                AscensionSmartHeal::IsSmartHealSpell(m_spellInfo, effMask, targetType))
+                AscensionSmartHeal::SelectTargets(targets, maxTargets);
+            else
+                Acore::Containers::RandomResize(targets, maxTargets);
         }
 
         for (std::list<WorldObject*>::iterator itr = targets.begin(); itr != targets.end(); ++itr)
@@ -2304,16 +2317,39 @@ void Spell::SearchChainTargets(std::list<WorldObject*>& targets, uint32 chainTar
         // get unit with highest hp deficit in dist
         if (isChainHeal)
         {
-            uint32 maxHPDeficit = 0;
-            for (std::list<WorldObject*>::iterator itr = tempTargets.begin(); itr != tempTargets.end(); ++itr)
+            if (AscensionSmartHeal::IsPlayerOwnedCaster(m_caster))
             {
-                if (Unit* unit = (*itr)->ToUnit())
+                Unit* bestUnit = nullptr;
+                for (std::list<WorldObject*>::iterator itr = tempTargets.begin(); itr != tempTargets.end(); ++itr)
                 {
-                    uint32 deficit = unit->GetMaxHealth() - unit->GetHealth();
-                    if (deficit > maxHPDeficit && chainSource->IsWithinDist(unit, jumpRadius) && chainSource->IsWithinLOSInMap(unit, VMAP::ModelIgnoreFlags::M2))
+                    if (Unit* unit = (*itr)->ToUnit())
                     {
-                        foundItr = itr;
-                        maxHPDeficit = deficit;
+                        if (unit->GetHealth() < unit->GetMaxHealth() &&
+                            chainSource->IsWithinDist(unit, jumpRadius) &&
+                            chainSource->IsWithinLOSInMap(unit, VMAP::ModelIgnoreFlags::M2) &&
+                            (!bestUnit || AscensionSmartHeal::IsBetterChainHealTarget(unit, bestUnit)))
+                        {
+                            foundItr = itr;
+                            bestUnit = unit;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                uint32 maxHPDeficit = 0;
+                for (std::list<WorldObject*>::iterator itr = tempTargets.begin(); itr != tempTargets.end(); ++itr)
+                {
+                    if (Unit* unit = (*itr)->ToUnit())
+                    {
+                        uint32 deficit = unit->GetMaxHealth() - unit->GetHealth();
+                        if (deficit > maxHPDeficit &&
+                            chainSource->IsWithinDist(unit, jumpRadius) &&
+                            chainSource->IsWithinLOSInMap(unit, VMAP::ModelIgnoreFlags::M2))
+                        {
+                            foundItr = itr;
+                            maxHPDeficit = deficit;
+                        }
                     }
                 }
             }
@@ -3549,7 +3585,13 @@ bool Spell::UpdateChanneledTargetList()
                     {
                         if (m_caster != unit)
                         {
-                            if (!m_caster->IsWithinDistInMap(unit, range))
+                            float checkRange = range;
+                            if (m_spellInfo->SpellFamilyName == 33 &&
+                                sSpellMgr->GetFirstSpellInChain(m_spellInfo->Id) == 805629 &&
+                                ihit->targetGUID != m_targets.GetObjectTargetGUID())
+                                checkRange += 10.0f;
+
+                            if (!m_caster->IsWithinDistInMap(unit, checkRange))
                             {
                                 ihit->effectMask &= ~aurApp->GetEffectMask();
                                 unit->RemoveAura(aurApp);
@@ -4939,6 +4981,23 @@ void Spell::SendSpellStart()
     if (m_spellInfo->RuneCostID && m_spellInfo->PowerType == POWER_RUNE)
         castFlags |= CAST_FLAG_NO_GCD; // not needed, but Blizzard sends it
 
+    uint32 schoolImmunityMask = 0;
+    uint32 mechanicImmunityMask = 0;
+    if (!m_caster->IsPlayer())
+    {
+        for (auto const& [school, spellId] : m_caster->m_spellImmune[IMMUNITY_SCHOOL])
+            schoolImmunityMask |= (school & SPELL_SCHOOL_MASK_ALL);
+        for (auto const& [mechanic, spellId] : m_caster->m_spellImmune[IMMUNITY_MECHANIC])
+            if (mechanic > MECHANIC_NONE && mechanic < 32)
+                mechanicImmunityMask |= uint32(1) << mechanic;
+        if (m_caster->m_spellImmune[IMMUNITY_EFFECT].count(SPELL_EFFECT_INTERRUPT_CAST))
+            mechanicImmunityMask |= uint32(1) << MECHANIC_INTERRUPT;
+        if (m_caster->m_spellImmune[IMMUNITY_STATE].count(SPELL_AURA_MOD_SILENCE))
+            mechanicImmunityMask |= uint32(1) << MECHANIC_SILENCE;
+        if (schoolImmunityMask || mechanicImmunityMask)
+            castFlags |= CAST_FLAG_IMMUNITY;
+    }
+
     PackedGuid realCasterGUID = m_caster->GetPackGUID();
     if (TempSummon const* tempSummon = m_caster->ToTempSummon())
     {
@@ -4970,6 +5029,12 @@ void Spell::SendSpellStart()
 
     if (castFlags & CAST_FLAG_PROJECTILE)
         WriteAmmoToPacket(&data);
+
+    if (castFlags & CAST_FLAG_IMMUNITY)
+    {
+        data << uint32(schoolImmunityMask);
+        data << uint32(mechanicImmunityMask);
+    }
 
     if (castFlags & CAST_FLAG_UNKNOWN_23)
     {
@@ -6430,6 +6495,7 @@ SpellCastResult Spell::CheckCast(bool strict, uint32* /*param1*/, uint32* /*para
 
     uint8 approximateAuraEffectMask = 0;
     uint8 nonAuraEffectMask = 0;
+    uint8 visualKitEffectMask = 0;
     for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
     {
         // for effects of spells that have only one target
@@ -6918,6 +6984,9 @@ SpellCastResult Spell::CheckCast(bool strict, uint32* /*param1*/, uint32* /*para
             approximateAuraEffectMask |= 1 << i;
         else if (m_spellInfo->Effects[i].IsEffect())
             nonAuraEffectMask |= 1 << i;
+
+        if (m_spellInfo->Effects[i].Effect == SPELL_EFFECT_ASCENSION_PLAY_SPELL_VISUAL_KIT)
+            visualKitEffectMask |= 1 << i;
     }
 
     for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
@@ -7099,7 +7168,19 @@ SpellCastResult Spell::CheckCast(bool strict, uint32* /*param1*/, uint32* /*para
         if (!nonAuraEffectMask && (approximateAuraEffectMask & (1 << i)) && !m_spellInfo->IsTargetingArea())
             if (Unit* target = m_targets.GetUnitTarget())
                 if (!target->IsHighestExclusiveAuraEffect(m_spellInfo, AuraType(m_spellInfo->Effects[i].ApplyAuraName),
-                    m_spellInfo->Effects[i].CalcValue(m_caster, &m_spellValue->EffectBasePoints[i]), approximateAuraEffectMask, false))
+                    m_spellInfo->Effects[i].CalcValue(m_caster, &m_spellValue->EffectBasePoints[i]),
+                    m_spellInfo->Effects[i].MiscValue, approximateAuraEffectMask, false, ExclusiveAuraRules::All,
+                    m_originalCasterGUID))
+                    return SPELL_FAILED_AURA_BOUNCED;
+
+        // CoA: a cosmetic visual kit beside the aura does not exempt a strongest-rule buff from that refusal.
+        if (nonAuraEffectMask && !(nonAuraEffectMask & ~visualKitEffectMask) &&
+            (approximateAuraEffectMask & (1 << i)) && !m_spellInfo->IsTargetingArea())
+            if (Unit* target = m_targets.GetUnitTarget())
+                if (!target->IsHighestExclusiveAuraEffect(m_spellInfo, AuraType(m_spellInfo->Effects[i].ApplyAuraName),
+                    m_spellInfo->Effects[i].CalcValue(m_caster, &m_spellValue->EffectBasePoints[i]),
+                    m_spellInfo->Effects[i].MiscValue, approximateAuraEffectMask, false,
+                    ExclusiveAuraRules::StrongestOnly, m_originalCasterGUID))
                     return SPELL_FAILED_AURA_BOUNCED;
     }
 
@@ -7392,6 +7473,7 @@ bool Spell::CanAutoCast(Unit* target)
                     break;
                 case SPELL_GROUP_STACK_RULE_EXCLUSIVE_SAME_EFFECT: // this one has further checks, but i don't think they're necessary for autocast logic
                 case SPELL_GROUP_STACK_RULE_EXCLUSIVE_HIGHEST:
+                case SPELL_GROUP_STACK_RULE_EXCLUSIVE_STRONGEST:
                     if (abs(spellEffectInfo.BasePoints) <= abs((*auraIt)->GetAmount()))
                         return false;
                     break;
