@@ -377,11 +377,11 @@ void ApplyAscensionRangerDamageContracts(SpellInfo* spellInfo)
 void AddAscensionRangerDamageScripts()
 {
     //By leewheel 20261223 合并上游：上游已恢复 rusty_shiv 的 DB 脚本挂载与配套伤害契约，重新启用注册
+    //By leewheel 20261224 删除末尾重复注册的 spell_ascension_ranger_rusty_shiv_damage
     RegisterSpellScript(spell_ascension_ranger_wild_strike);
     RegisterSpellScript(spell_ascension_ranger_rusty_shiv);
     RegisterSpellScript(spell_ascension_ranger_rusty_shiv_damage);
     //End By leewheel
-    RegisterSpellScript(spell_ascension_ranger_rusty_shiv_damage);
 }
 
 uint32 AscensionRangerShownDamage(Spell const* spell, Player const* player, Unit const* target, uint32 damage)
