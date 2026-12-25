@@ -6532,6 +6532,38 @@ void ObjectMgr::LoadWaypointScripts()
         LOG_ERROR("sql.sql", "There is no waypoint which links to the waypoint script {}", *itr);
 }
 
+namespace
+{
+// Warcraft Reborn spell twins inherit their source spell's script bindings, but their DBC effect data may differ.
+// Only propagate a binding when the script actually validates against the twin's SpellInfo; otherwise
+// ValidateSpellScripts() would reject it anyway and leave a spurious error in Errors.log.
+bool IsSpellScriptValidForSpellInfo(uint32 scriptId, SpellInfo const* spellInfo)
+{
+    SpellScriptLoader* loader = ScriptRegistry<SpellScriptLoader>::GetScriptById(scriptId);
+    if (!loader)
+        return false;
+
+    bool valid = true;
+    if (SpellScript* spellScript = loader->GetSpellScript())
+    {
+        spellScript->_Init(&loader->GetName(), spellInfo->Id);
+        spellScript->_Register();
+        if (!spellScript->_Validate(spellInfo))
+            valid = false;
+        delete spellScript;
+    }
+    if (AuraScript* auraScript = loader->GetAuraScript())
+    {
+        auraScript->_Init(&loader->GetName(), spellInfo->Id);
+        auraScript->_Register();
+        if (!auraScript->_Validate(spellInfo))
+            valid = false;
+        delete auraScript;
+    }
+    return valid;
+}
+}
+
 void ObjectMgr::LoadSpellScriptNames()
 {
     uint32 oldMSTime = getMSTime();
@@ -6592,10 +6624,16 @@ void ObjectMgr::LoadSpellScriptNames()
     {
         if (_spellScriptsStore.contains(twin))
             continue;
+        SpellInfo const* twinInfo = sSpellMgr->GetSpellInfo(twin);
+        if (!twinInfo)
+            continue;
         std::vector<uint32> scriptIds;
         auto const [begin, end] = _spellScriptsStore.equal_range(source);
         for (auto itr = begin; itr != end; ++itr)
-            scriptIds.push_back(itr->second);
+        {
+            if (IsSpellScriptValidForSpellInfo(itr->second, twinInfo))
+                scriptIds.push_back(itr->second);
+        }
         for (uint32 scriptId : scriptIds)
             _spellScriptsStore.emplace(twin, scriptId);
     }
