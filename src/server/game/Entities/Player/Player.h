@@ -1018,13 +1018,12 @@ enum PlayerXPSource
     XPSOURCE_PROFESSION_SKILL = 6
 };
 
-// SPELL_AURA_MOD_XP_PCT carries in its misc value the mask of experience sources it modifies.
-enum XPAuraSourceMask : int32
+// CoA's SPELL_AURA_MOD_XP_PCT MiscValue is a mask of XP sources.
+// By leewheel 20261227 采用上游 XPSourceMask，保留本地 IsKillXPAuraEffect 击杀过滤。
+enum XPSourceMask : int32
 {
-    XP_AURA_SOURCE_KILL         = 0x01,
-    XP_AURA_SOURCE_QUEST        = 0x02,
-    XP_AURA_SOURCE_PROFESSION   = 0x04,
-    XP_AURA_SOURCE_BATTLEGROUND = 0x08
+    XP_SOURCE_MASK_KILL         = 1,
+    XP_SOURCE_MASK_BATTLEGROUND = 8
 };
 
 enum InstantFlightGossipAction
@@ -2352,7 +2351,9 @@ public:
     // By leewheel 20261126 保留本地外置实现（要同时维护 PLAYER_FIELD_BYTES 标志），并并入上游 #4908 的判定
     [[nodiscard]] static bool IsKillXPAuraEffect(AuraEffect const* effect);
     bool GetsRecruitAFriendXPBonus(PlayerXPSource xpSource);
-    [[nodiscard]] static uint32 RecruitAFriendBonusXP(uint32 xp) { return xp / 2; }
+    float GetXPBonusAuraMultiplier(PlayerXPSource xpSource, Unit const* victim = nullptr);
+    float GetRecruitAFriendXPMultiplier(PlayerXPSource xpSource, Unit const* victim = nullptr);
+    uint32 GetRecruitAFriendBonusXP(uint32 xp, PlayerXPSource xpSource, Unit const* victim = nullptr);
     uint8 GetGrantableLevels() const { return m_grantableLevels; }
     void SetGrantableLevels(uint8 val);
 

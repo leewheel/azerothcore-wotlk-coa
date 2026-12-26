@@ -26,13 +26,6 @@
 #include "SpellAuraEffects.h"
 #include "World.h"
 
-namespace
-{
-// CoA's SPELL_AURA_MOD_XP_PCT MiscValue is a mask of XP sources: 1 kills, 2 quests, 4 professions, 8 battlegrounds.
-constexpr int32 XP_SOURCE_MASK_KILL = 1;
-constexpr int32 XP_SOURCE_MASK_BATTLEGROUND = 8;
-}
-
 // KillRewarder incapsulates logic of rewarding player upon kill with:
 // * XP;
 // * honor;
@@ -191,19 +184,14 @@ void KillRewarder::_RewardXP(Player* player, float rate)
         // 4.2.2. Apply auras modifying rewarded XP (SPELL_AURA_MOD_XP_PCT). A
         // NO_BONUS_EXPERIENCE challenge drops the positive bonuses but keeps penalties
         // (XP Lock, challenge drawbacks).
-        bool const recruitAFriend = player->GetsRecruitAFriendBonus(true);
         bool const noBonusExperience = sScriptMgr->OnPlayerHasNoBonusExperience(player);
         int32 const sourceMask = _victim->IsPlayer() ? XP_SOURCE_MASK_KILL | XP_SOURCE_MASK_BATTLEGROUND : XP_SOURCE_MASK_KILL;
-        xp *= player->GetTotalAuraMultiplier(SPELL_AURA_MOD_XP_PCT, [recruitAFriend, noBonusExperience, sourceMask](AuraEffect const* effect)
+        xp *= player->GetTotalAuraMultiplier(SPELL_AURA_MOD_XP_PCT, [noBonusExperience, sourceMask](AuraEffect const* effect)
         {
             if ((effect->GetMiscValue() & sourceMask) == 0)
                 return false;
-            // CoA's party Aura of Experience explicitly excludes the recruit-a-friend bonus.
             // By leewheel 20261126 合并上游 #4908：光环的 misc 值必须是点名「击杀」的经验源掩码
             if (!Player::IsKillXPAuraEffect(effect))
-                return false;
-            // CoA 的团队「经验光环」明确排除招募好友加成。
-            if (effect->GetId() == 818059 && recruitAFriend)
                 return false;
             return !noBonusExperience || effect->GetAmount() <= 0;
         });
