@@ -179,10 +179,14 @@ uint32 Count(Player* player, std::initializer_list<uint32> entries)
 }
 void BuffArmy(Player* player, uint32 spell, bool owner)
 {
+    //By leewheel 20261227 接入神器补丁包：无脑狂怒/死亡指挥官的仆从增益改由仆从对自己施放
+    // 军队增益（无脑狂怒 805786、死亡指挥官 301334）的效果目标是 TARGET_UNIT_CASTER(1)。
+    // 若仍由玩家施放再指定仆从为目标，每次都会把光环叠到玩家身上（一次施放直接顶满 5 层）。
+    //End By leewheel
     if (owner)
         Cast(player, player, spell);
     for (Creature* unit : Minions(player))
-        Cast(player, unit, spell);
+        Cast(unit, unit, spell);
 }
 void Evict(Player* player, int32 needed)
 {
