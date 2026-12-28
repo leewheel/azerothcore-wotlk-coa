@@ -103,9 +103,25 @@ void WorldSession::HandlePortGraveyardOpcode(WorldPacket& /*recvData*/)
 {
     LOG_DEBUG("network", "WORLD: CMSG_PORT_GRAVEYARD");
 
-    if (GetPlayer()->IsAlive() || !GetPlayer()->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+    //By leewheel 20261228 bug_306 修复「死亡后无法复活」：
+    //  KillPlayer 只设 DeathState::Corpse 不设 PLAYER_FLAGS_GHOST（该标志由 BuildPlayerRepop 施加的 8326 幽灵光环才打上）。
+    //  原实现却判「!HasPlayerFlag(PLAYER_FLAGS_GHOST) 就 return」，导致刚死亡玩家点 Ascension 幽灵框释放按钮永远空转；
+    //  即便已是幽灵，只调 RepopAtGraveyard 而不调 BuildPlayerRepop 也不会在原地创建尸体，跑尸/精神医者复活都找不到尸体。
+    //  现完全对齐标准 CMSG_REPOP_REQUEST 的释放流程与前置保护。
+    if (GetPlayer()->IsAlive() || GetPlayer()->HasPlayerFlag(PLAYER_FLAGS_GHOST))
         return;
 
+    if (GetPlayer()->HasPreventResurectionAura())
+        return;
+
+    if (!sScriptMgr->OnPlayerCanReleaseSpirit(GetPlayer()))
+        return;
+
+    if (GetPlayer()->getDeathState() == DeathState::JustDied)
+        GetPlayer()->KillPlayer();
+
+    GetPlayer()->RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT, true);
+    GetPlayer()->BuildPlayerRepop();
     GetPlayer()->RepopAtGraveyard();
 }
 

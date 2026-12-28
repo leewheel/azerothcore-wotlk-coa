@@ -60,6 +60,8 @@ static void ReplaceRanks(Player* player, std::vector<uint32> const& ranks, uint3
 
 void SyncReplacements(Player* player)
 {
+    //By leewheel 20261228 Bug303 临时替换/光环机制技能一律不发送 SMSG_LEARNED_SPELL 学习公告，
+    // 由随后的 SMSG_SUPERCEDED_SPELL 接管显示，避免每次登录向客户端重复追加「恶毒之箭」并多上快捷栏（同 #6721 根因）。
     if (!player->HasAura(MassAllcureTalent) && player->HasSpell(MassAllcure))
         player->removeSpell(MassAllcure, SPEC_MASK_ALL, false);
     std::vector<uint32> known;
@@ -121,7 +123,7 @@ void SyncReplacements(Player* player)
         if (!selected)
             continue;
         if (child && !player->HasSpell(child))
-            player->learnSpell(child, true);
+            player->learnSpellWithoutAnnouncement(child, true);
         player->SetTemporarySpellReplacement(id, child, child != Umbral);
     }
     if (!bottleRanks.empty())
@@ -130,7 +132,7 @@ void SyncReplacements(Player* player)
         bool const tikiActive = top && player->HasAura(TikiTalent) &&
             (player->HasAura(Crystal) || player->HasAura(Beast));
         if (tikiActive && !player->HasSpell(Tiki))
-            player->learnSpell(Tiki, true);
+            player->learnSpellWithoutAnnouncement(Tiki, true);
         ReplaceRanks(player, bottleRanks, top, tikiActive ? Tiki : 0, true);
     }
     if (!reclamationRanks.empty())
@@ -139,7 +141,7 @@ void SyncReplacements(Player* player)
         bool const volleyActive = top &&
             (player->HasAura(VolleyReady) || (player->HasAura(Gift) && HasSummon(player, NpcMimic)));
         if (volleyActive && !player->HasSpell(Volley))
-            player->learnSpell(Volley, true);
+            player->learnSpellWithoutAnnouncement(Volley, true);
         ReplaceRanks(player, reclamationRanks, top, volleyActive ? Volley : 0, false);
     }
 }
@@ -575,7 +577,7 @@ class witch_doctor_update : public UnitScript
         if (AuraEffect* voice = player->GetAuraEffect(Voice, EFFECT_2))
             voice->ChangeAmount(player->HasAura(PriceOfPower) ? 100 : 0);
         if (player->HasAura(Shadowhunter) && !player->HasSpell(AutoShot))
-            player->learnSpell(AutoShot, true);
+            player->learnSpellWithoutAnnouncement(AutoShot, true);
         if (player->HasAura(Shadowhunter) && !player->HasAura(ShadowhunterCost))
             Cast(player, player, ShadowhunterCost);
         if (!player->HasAura(Shadowhunter))
