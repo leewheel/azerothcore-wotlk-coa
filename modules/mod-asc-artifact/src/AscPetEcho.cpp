@@ -340,13 +340,34 @@ void AscPetEchoMgr::LoadConfig()
         _lifetimeMs = 15000u;
 }
 
+//By leewheel 20261228 线程安全：MapUpdater 多 worker 并发跑 OnPlayerUpdate 时，原 _states 无锁并发 _Try_emplace/rehash 会在哈希桶重建时堆损坏（living 17:53:46 C0000005）。
+// 改为窄锁拷出副本 -> 锁外执行游戏逻辑（不持锁召唤/清怪） -> 窄锁写回。
 void AscPetEchoMgr::Update(Player* player, uint32 diff)
 {
     if (!_enabled || !player || !player->IsInWorld())
         return;
 
     uint32 const key = player->GetGUID().GetCounter();
-    EchoState& state = _states[key];
+    EchoState state;
+    {
+        std::lock_guard<std::mutex> lock(_statesMutex);
+        auto it = _states.find(key);
+        if (it != _states.end())
+            state = it->second;
+    }
+
+    UpdateState(player, diff, state);
+
+    if (player->IsInWorld())
+    {
+        std::lock_guard<std::mutex> lock(_statesMutex);
+        _states[key] = state;
+    }
+}
+
+void AscPetEchoMgr::UpdateState(Player* player, uint32 diff, EchoState& state)
+{
+    uint32 const key = player->GetGUID().GetCounter();
 
     // 「宠物+1」功能位：神器界面给这一格加点（花 1 点）才解锁，右键退掉这一点就立刻收起
     if (sAscArtifactMgr->FuncRank(key, ASC_FUNC_PET_ECHO) < 1)
@@ -420,12 +441,17 @@ void AscPetEchoMgr::OnPlayerLogout(Player* player)
         return;
 
     uint32 const key = player->GetGUID().GetCounter();
-    auto itr = _states.find(key);
-    if (itr == _states.end())
-        return;
+    EchoState state;
+    {
+        std::lock_guard<std::mutex> lock(_statesMutex);
+        auto itr = _states.find(key);
+        if (itr == _states.end())
+            return;
+        state = itr->second;
+        _states.erase(itr);
+    }
 
-    DropEcho(player, itr->second);
-    _states.erase(itr);
+    DropEcho(player, state);
 }
 
 void AscPetEchoMgr::DropEcho(Player* player, EchoState& state)

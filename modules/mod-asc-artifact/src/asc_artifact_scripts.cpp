@@ -39,6 +39,7 @@
 #include "WorldSession.h"
 
 #include <algorithm>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -55,6 +56,7 @@ namespace
     // 施法那一刻（读条技能要到读条结束）服务端还没落冷却，所以先记下目标时长，
     // 后面每一拍拿服务端真实剩余对齐，落上了就处理掉，超时就丢弃。
     struct AscCdSync { uint32 spell = 0; uint32 want = 0; uint32 base = 0; uint32 expire = 0; };
+    std::mutex g_ascCdSyncMutex;                                        // 多地图 worker 并发访问保护
     std::unordered_map<uint32, std::vector<AscCdSync>> g_ascCdSync;   // 玩家 guid -> 待对齐的技能
 
     // 把客户端显示/可用状态对齐到服务端真实剩余，并保证服务端不超过词条算出的目标值。
@@ -188,7 +190,7 @@ public:
 
         sAscPetEcho->OnPlayerLogout(player);
         sAscArtifactMgr->Unload(player->GetGUID().GetCounter());
-        g_ascCdSync.erase(player->GetGUID().GetCounter());
+        { std::lock_guard<std::mutex> lock(g_ascCdSyncMutex); g_ascCdSync.erase(player->GetGUID().GetCounter()); }
     }
 
     // 分身的召唤物（发条助手 60070 之类）走 SPELL_EFFECT_SUMMON_PET，核心在
@@ -223,26 +225,33 @@ public:
 
         // 冷却词条：之前施法记下的待对齐项，这里拿服务端真实剩余补发给客户端
         uint32 const guid = player->GetGUID().GetCounter();
-        auto it = g_ascCdSync.find(guid);
-        if (it != g_ascCdSync.end())
+        std::vector<AscCdSync> work;
+        {
+            std::lock_guard<std::mutex> lock(g_ascCdSyncMutex);
+            auto it = g_ascCdSync.find(guid);
+            if (it != g_ascCdSync.end())
+            {
+                work.swap(it->second);
+                g_ascCdSync.erase(it);
+            }
+        }
+        if (!work.empty())
         {
             uint32 const now = uint32(GameTime::GetGameTimeMS().count());
-            std::vector<AscCdSync>& list = it->second;
-            for (size_t i = 0; i < list.size();)
+            std::vector<AscCdSync> keep;
+            for (size_t i = 0; i < work.size(); ++i)
             {
-                AscCdSync const& e = list[i];
+                AscCdSync const& e = work[i];
                 bool const done = (now > e.expire) || AscSyncSpellCooldown(player, e.spell, e.want, e.base);
-                if (done)
-                {
-                    list[i] = list.back();
-                    list.pop_back();
-                    continue;
-                }
-                ++i;
+                if (!done)
+                    keep.push_back(e);
             }
-
-            if (list.empty())
-                g_ascCdSync.erase(it);
+            if (!keep.empty())
+            {
+                std::lock_guard<std::mutex> lock(g_ascCdSyncMutex);
+                auto& cur = g_ascCdSync[guid];
+                cur.insert(cur.end(), keep.begin(), keep.end());
+            }
         }
     }
 
@@ -477,16 +486,18 @@ public:
         if (!want)
             return;
 
-        auto& pending = g_ascCdSync[player->GetGUID().GetCounter()];
-        if (pending.size() >= 16)   // 一拍的施法最多记 16 条，多了丢最老的，防极端情况堆积
-            pending.erase(pending.begin());
-
         // 客户端施法瞬间自己算出来的那条时长（它没有我们的 spellmod，只能按 DBC 原值）
         uint32 const clientBase = std::max(spellInfo->RecoveryTime, spellInfo->CategoryRecoveryTime);
 
         // 30 秒内一定落得上冷却（读条最长也就几秒），超过就当作施法被打断，直接丢弃
         uint32 const expire = uint32(GameTime::GetGameTimeMS().count()) + 30000;
-        pending.push_back({ spellInfo->Id, want, clientBase, expire });
+        {
+            std::lock_guard<std::mutex> lock(g_ascCdSyncMutex);
+            auto& pending = g_ascCdSync[player->GetGUID().GetCounter()];
+            if (pending.size() >= 16)   // 一拍的施法最多记 16 条，多了丢最老的，防极端情况堆积
+                pending.erase(pending.begin());
+            pending.push_back({ spellInfo->Id, want, clientBase, expire });
+        }
     }
 
 private:

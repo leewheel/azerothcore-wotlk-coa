@@ -19,6 +19,7 @@
 #include "SpellInfo.h"
 
 #include <array>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -208,6 +209,8 @@ private:
     void  SwitchSpec(Player* player, uint8 spec);
     bool  IsCurrentSpec(Player* player) const;
 
+    //By leewheel 20261228 线程安全：MapUpdater 多 worker 线程并发跑 OnPlayerUpdate 时，所有共享 map 读写必须走窄临界区锁
+    mutable std::mutex _dataMutex;
     std::unordered_map<uint32, AscCharState> _states;
     std::unordered_set<uint32> _warnedCarriers;
 

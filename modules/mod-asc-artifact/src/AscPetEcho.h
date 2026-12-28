@@ -19,6 +19,7 @@
 
 #include "ObjectGuid.h"
 
+#include <mutex>
 #include <unordered_map>
 
 class Player;
@@ -45,10 +46,12 @@ private:
         uint32 RespawnMs = 0;   // 镜像丢了以后的等待
     };
 
+    void UpdateState(Player* player, uint32 diff, EchoState& state);
     void SummonEcho(Player* player, Pet* pet, EchoState& state);
     void DropEcho(Player* player, EchoState& state);
     void SyncEcho(Pet* pet, Creature* echo);
 
+    std::mutex _statesMutex;
     std::unordered_map<uint32, EchoState> _states;
     bool  _enabled = true;
     bool  _debug = false;

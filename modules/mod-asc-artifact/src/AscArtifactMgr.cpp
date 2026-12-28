@@ -1,4 +1,5 @@
 #include "AscArtifactMgr.h"
+#include <mutex>
 
 #include "AscensionSpecialization.h"
 #include "Chat.h"
@@ -464,10 +465,12 @@ void AscArtifactMgr::LoadConfig()
 
 void AscArtifactMgr::WarnMissingCarrier(uint32 spellId)
 {
-    if (_warnedCarriers.count(spellId))
-        return;
-
-    _warnedCarriers.insert(spellId);
+    {
+        std::lock_guard<std::mutex> lock(_dataMutex);
+        if (_warnedCarriers.count(spellId))
+            return;
+        _warnedCarriers.insert(spellId);
+    }
     LOG_ERROR("module", "mod-asc-artifact: carrier spell {} missing from Spell.dbc, slot effect skipped. "
         "Spell.dbc must contain rows 18000001..18000026 (see AscArtifactMgr.cpp header comment).", spellId);
 }
@@ -593,7 +596,7 @@ void AscArtifactMgr::Load(Player* player)
     state.ClassId = classId;
     state.Spec = spec;
 
-    _states[guid] = state;
+    { std::lock_guard<std::mutex> lock(_dataMutex); _states[guid] = state; }
 
     // 登录就把当前激活档写回分档表（同时镜像旧表）：
     // 既完成老存档的首次迁移，也让「最近激活的专精」有 updated_at 可查。
@@ -604,6 +607,7 @@ void AscArtifactMgr::Load(Player* player)
 
 void AscArtifactMgr::Unload(uint32 guid)
 {
+    std::lock_guard<std::mutex> lock(_dataMutex);
     _states.erase(guid);
     _specTimer.erase(guid);
     _convSpellPower.erase(guid);
@@ -687,8 +691,7 @@ void AscArtifactMgr::SwitchSpec(Player* player, uint8 spec)
     next.ClassId = classId;
     next.Spec = spec;
 
-    _states[guid] = next;
-    _affixRegenTimer.erase(guid);
+    { std::lock_guard<std::mutex> lock(_dataMutex); _states[guid] = next; _affixRegenTimer.erase(guid); }
 
     // 目标专精成为当前激活档：立即落一行刷新 updated_at（天赋未投点时登录靠它找回）
     Save(player);
@@ -703,6 +706,7 @@ AscCharState* AscArtifactMgr::GetState(Player* player)
     if (!player)
         return nullptr;
 
+    std::lock_guard<std::mutex> lock(_dataMutex);
     auto it = _states.find(player->GetGUID().GetCounter());
     if (it == _states.end())
         return nullptr;
@@ -717,12 +721,14 @@ AscCharState const* AscArtifactMgr::GetState(uint32 guid) const
     // 故意不在这里解析镜像映射：Load/Save/Apply/Push/Update 都靠 GetState(Player*) 找本人存档，
     // 一旦全局解析，给分身调 Save 就会把主人的档覆盖掉。只读型查询（AffixLevel/
     // LeechPercent/ConvApBonus）单独走 PerkOwner。
+    std::lock_guard<std::mutex> lock(_dataMutex);
     auto it = _states.find(guid);
     return it == _states.end() ? nullptr : &it->second;
 }
 
 uint32 AscArtifactMgr::PerkOwner(uint32 guid) const
 {
+    std::lock_guard<std::mutex> lock(_dataMutex);
     auto it = _mirrors.find(guid);
     return it == _mirrors.end() ? guid : it->second;
 }
@@ -731,7 +737,7 @@ void AscArtifactMgr::RegisterMirror(Player* owner, Player* bot)
 {
     if (!owner || !bot)
         return;
-    _mirrors[bot->GetGUID().GetCounter()] = owner->GetGUID().GetCounter();
+    { std::lock_guard<std::mutex> lock(_dataMutex); _mirrors[bot->GetGUID().GetCounter()] = owner->GetGUID().GetCounter(); }
 }
 
 void AscArtifactMgr::UnregisterMirror(Player* bot)
@@ -739,6 +745,7 @@ void AscArtifactMgr::UnregisterMirror(Player* bot)
         return;
 
     uint32 const bg = bot->GetGUID().GetCounter();
+    std::lock_guard<std::mutex> lock(_dataMutex);
     _mirrors.erase(bg);
     // 按分身 guid 记的差量缓存 / 计时器一并清掉，重建后从零开始，不会叠加旧值
     _convSpellPower.erase(bg);
@@ -750,6 +757,7 @@ void AscArtifactMgr::UnregisterMirror(Player* bot)
 
 bool AscArtifactMgr::IsMirror(uint32 guid) const
 {
+    std::lock_guard<std::mutex> lock(_dataMutex);
     return _mirrors.find(guid) != _mirrors.end();
 }
 
@@ -773,20 +781,16 @@ void AscArtifactMgr::SyncPerksTo(Player* owner, Player* bot, uint32 diff)
     // 能力转化「法术强度 / 护甲」：按主人的属性与加点算，只给分身补差量。
     // 攻强那两格走 OnPlayerAfterUpdateAttackPowerAndDamage 钩子（ConvApBonus 内部解析映射）。
     int32 const wantSp = int32(ConvSpellPower(owner));
-    int32& curSp = _convSpellPower[bg];
-    if (wantSp != curSp)
-    {
-        bot->ApplySpellPowerBonus(wantSp - curSp, true);
-        curSp = wantSp;
-    }
+    int32 deltaSp = 0;
+    { std::lock_guard<std::mutex> lock(_dataMutex); int32& curSp = _convSpellPower[bg]; deltaSp = wantSp - curSp; if (deltaSp) curSp = wantSp; }
+    if (deltaSp)
+        bot->ApplySpellPowerBonus(deltaSp, true);
 
     int32 const wantArmor = int32(ConvArmor(owner));
-    int32& curArmor = _convArmor[bg];
-    if (wantArmor != curArmor)
-    {
-        bot->HandleStatFlatModifier(UNIT_MOD_ARMOR, TOTAL_VALUE, float(wantArmor - curArmor), true);
-        curArmor = wantArmor;
-    }
+    int32 deltaArmor = 0;
+    { std::lock_guard<std::mutex> lock(_dataMutex); int32& curArmor = _convArmor[bg]; deltaArmor = wantArmor - curArmor; if (deltaArmor) curArmor = wantArmor; }
+    if (deltaArmor)
+        bot->HandleStatFlatModifier(UNIT_MOD_ARMOR, TOTAL_VALUE, float(deltaArmor), true);
 
     // 纯 C++ 词条「每 10 秒回最大法力 2%/级」：主流程 Update 跳过分身，这里按主人等级补结算。
     // 攻击回血与技能目标+1 不用搬 —— DealDamageHook / OnSpellBeforeEffects 靠
@@ -1214,13 +1218,12 @@ void AscArtifactMgr::RefreshConvSpellPower(Player* player)
         return;
 
     int32 const want = int32(ConvSpellPower(player));
-    int32& cached = _convSpellPower[guid];
-    int32 const delta = want - cached;
+    int32 delta = 0;
+    { std::lock_guard<std::mutex> lock(_dataMutex); int32& cached = _convSpellPower[guid]; delta = want - cached; if (delta) cached = want; }
     if (!delta)
         return;
 
     player->ApplySpellPowerBonus(delta, true);
-    cached = want;
 }
 
 float AscArtifactMgr::ConvArmor(Player* player) const
@@ -1253,14 +1256,13 @@ void AscArtifactMgr::RefreshConvArmor(Player* player)
         return;
 
     int32 const want = int32(ConvArmor(player));
-    int32& cached = _convArmor[guid];
-    int32 const delta = want - cached;
+    int32 delta = 0;
+    { std::lock_guard<std::mutex> lock(_dataMutex); int32& cached = _convArmor[guid]; delta = want - cached; if (delta) cached = want; }
     if (!delta)
         return;
 
     // 和护甲光环一样走 UNIT_MOD_ARMOR 的 TOTAL_VALUE 平铺加成，只补差量，不覆盖别的来源
     player->HandleStatFlatModifier(UNIT_MOD_ARMOR, TOTAL_VALUE, float(delta), true);
-    cached = want;
 }
 
 uint8 AscArtifactMgr::ConvSelectedCount(uint32 guid, bool armorGroup) const
@@ -1532,23 +1534,28 @@ void AscArtifactMgr::ApplyAffixRegen(Player* player, AscCharState const& state, 
 
     if (!manaRank || !player->IsAlive())
     {
-        _affixRegenTimer.erase(guid);
+        { std::lock_guard<std::mutex> lock(_dataMutex); _affixRegenTimer.erase(guid); }
         return;
     }
 
-    uint32& timer = _affixRegenTimer[guid];
-    timer += diff;
+    // 每级 2% 最大法力 / 10 秒（满 5 级 10%）
+    uint32 const maxMana = player->GetMaxPower(POWER_MANA);
+    int32 const gain = int32(double(maxMana) * double(manaRank) * double(ASC_AFFIX_MANA_PER) / 100.0);
+    if (gain <= 0) return;
 
-    while (timer >= ASC_AFFIX_REGEN_INTERVAL)
+    int32 ticks = 0;
     {
-        timer -= ASC_AFFIX_REGEN_INTERVAL;
-
-        // 每级 2% 最大法力 / 10 秒（满 5 级 10%）
-        uint32 const maxMana = player->GetMaxPower(POWER_MANA);
-        int32 const gain = int32(double(maxMana) * double(manaRank) * double(ASC_AFFIX_MANA_PER) / 100.0);
-        if (gain > 0 && player->GetPower(POWER_MANA) < maxMana)
-            player->ModifyPower(POWER_MANA, gain);
+        std::lock_guard<std::mutex> lock(_dataMutex);
+        uint32& timer = _affixRegenTimer[guid];
+        timer += diff;
+        while (timer >= ASC_AFFIX_REGEN_INTERVAL)
+        {
+            timer -= ASC_AFFIX_REGEN_INTERVAL;
+            ++ticks;
+        }
     }
+    if (ticks > 0 && player->GetPower(POWER_MANA) < maxMana)
+        player->ModifyPower(POWER_MANA, gain * ticks);
 }
 
 void AscArtifactMgr::Update(Player* player, uint32 diff)
@@ -1565,15 +1572,19 @@ void AscArtifactMgr::Update(Player* player, uint32 diff)
     RefreshConvArmor(player);
 
     // 专精每 2 秒跟天赋对一次（镜像分身按专精挑轮换表，这里保持 Spec 新鲜）
+    bool syncSpec = false;
     {
+        std::lock_guard<std::mutex> lock(_dataMutex);
         uint32& st = _specTimer[player->GetGUID().GetCounter()];
         st += diff;
         if (st >= 2000)
         {
             st = 0;
-            SyncSpec(player);
+            syncSpec = true;
         }
     }
+    if (syncSpec)
+        SyncSpec(player);
 
     /*
      * 词条 3「受到伤害」的护甲档：换了甲（布/皮/锁/板）就要按新档位重算重挂，
@@ -1582,16 +1593,22 @@ void AscArtifactMgr::Update(Player* player, uint32 diff)
     {
         uint32 const guid = player->GetGUID().GetCounter();
         uint8 const armor = ArmorTypeOf(player);
-        uint8& last = _drArmor[guid];
-        if (last != uint8(armor + 1))
+        bool reapply = false;
         {
-            bool const first = (last == 0);
-            last = uint8(armor + 1);
-            if (!first)
+            std::lock_guard<std::mutex> lock(_dataMutex);
+            uint8& last = _drArmor[guid];
+            if (last != uint8(armor + 1))
             {
-                ApplyAffixes(player, *state);
-                Push(player);
+                bool const first = (last == 0);
+                last = uint8(armor + 1);
+                if (!first)
+                    reapply = true;
             }
+        }
+        if (reapply)
+        {
+            ApplyAffixes(player, *state);
+            Push(player);
         }
     }
 
@@ -1611,18 +1628,21 @@ void AscArtifactMgr::OnKill(Player* killer, Creature* victim)
         // 不这么做，分身打死一只怪主人会拿到两三份能量。60 秒后清掉旧记录，
         // 免得这张表跟着服务器一直涨。
         uint32 const now = getMSTime();
-        for (auto it = _energyKillStamp.begin(); it != _energyKillStamp.end(); )
-        {
-            if (now - it->second > 60000u)
-                it = _energyKillStamp.erase(it);
-            else
-                ++it;
-        }
-
         uint32 const creatureGuid = victim->GetGUID().GetCounter();
-        if (_energyKillStamp.count(creatureGuid))
-            return;
-        _energyKillStamp[creatureGuid] = now;
+        {
+            std::lock_guard<std::mutex> lock(_dataMutex);
+            for (auto it = _energyKillStamp.begin(); it != _energyKillStamp.end(); )
+            {
+                if (now - it->second > 60000u)
+                    it = _energyKillStamp.erase(it);
+                else
+                    ++it;
+            }
+
+            if (_energyKillStamp.count(creatureGuid))
+                return;
+            _energyKillStamp[creatureGuid] = now;
+        }
 
         double const mult = EnergyRankMultiplier(victim);
         double const raw = _energyPerLevel * double(std::max<uint32>(1, victim->GetLevel())) * mult;
@@ -1694,22 +1714,24 @@ uint32 AscArtifactMgr::DealDamageHook(Unit* attacker, Unit* victim, uint32 damag
     // 回血是静默改血，给一条节流提示（1.5 秒最多一条，期间累计），可在 conf 里关掉
     if (_leechFeedback)
     {
-        _leechLogSum[aguid] += uint32(gain > 0 ? gain : 0);
-
-        uint32& last = _leechLogMs[aguid];
-        uint32 const now = getMSTime();
-        if (!last || now < last || (now - last) >= 1500)
+        uint32 sum = 0;
         {
-            uint32 const sum = _leechLogSum[aguid];
-            _leechLogSum[aguid] = 0;
-            last = now ? now : 1;
-
-            if (sum && atkPl->GetSession())
+            std::lock_guard<std::mutex> lock(_dataMutex);
+            _leechLogSum[aguid] += uint32(gain > 0 ? gain : 0);
+            uint32& last = _leechLogMs[aguid];
+            uint32 const now = getMSTime();
+            if (!last || now < last || (now - last) >= 1500)
             {
-                ChatHandler handler(atkPl->GetSession());
-                handler.PSendSysMessage("|cff66ccff[神器]|r 攻击回血 +{}（伤害 {}%，词条 {} 级）",
-                    sum, slotPct, uint32(AffixLevel(aguid, ASC_AFFIX_LEECH)));
+                sum = _leechLogSum[aguid];
+                _leechLogSum[aguid] = 0;
+                last = now ? now : 1;
             }
+        }
+        if (sum && atkPl->GetSession())
+        {
+            ChatHandler handler(atkPl->GetSession());
+            handler.PSendSysMessage("|cff66ccff[神器]|r 攻击回血 +{}（伤害 {}%，词条 {} 级）",
+                sum, slotPct, uint32(AffixLevel(aguid, ASC_AFFIX_LEECH)));
         }
     }
 
