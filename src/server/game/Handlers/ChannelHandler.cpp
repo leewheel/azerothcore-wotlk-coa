@@ -22,6 +22,18 @@
 #include "TC9Sidecar.h"
 #include <cctype>
 
+//By leewheel 2026年12月30日
+// 内置聊天频道名统一按 ChatChannels.dbc 的 zhCN 槽生成，和中文客户端保持完全一致
+static LocaleConstant GetChannelNameLocale(LocaleConstant fallbackLocale)
+{
+    if (ChatChannelsEntry const* probe = sChatChannelsStore.LookupEntry(1))
+        if (probe->pattern[LOCALE_zhCN] && probe->pattern[LOCALE_zhCN][0] != '\0')
+            return LOCALE_zhCN;
+
+    return fallbackLocale;
+}
+//End By leewheel
+
 void WorldSession::HandleJoinChannel(WorldPacket& recvPacket)
 {
     uint32 channelId;
@@ -41,13 +53,13 @@ void WorldSession::HandleJoinChannel(WorldPacket& recvPacket)
         if (!zone || !GetPlayer()->CanJoinConstantChannelInZone(channel, zone))
             return;
 
-        // Cluster mode rebuilds the localized channel name so nodes agree on it;
-        // stock servers keep the client-supplied name.
-        if (sToCloud9Sidecar->ClusterModeEnabled())
+        //By leewheel 2026年12月30日
+        // 内置频道名不再直接信任客户端上送值：统一按服务端 zhCN 频道名重建（与 Player::UpdateLocalChannels 一致），
+        // 避免账号 locale 与客户端语言不一致时同一频道出现中英文两套名字，导致发言匹配不到频道被丢弃。
         {
-            auto const locale = GetSessionDbcLocale();
+            LocaleConstant const locale = GetChannelNameLocale(GetSessionDbcLocale());
             std::string const& zoneName = zone->area_name[locale];
-            std::string const cityName = sObjectMgr->GetAcoreStringForDBCLocale(LANG_CHANNEL_CITY);
+            std::string const cityName = sObjectMgr->GetAcoreString(LANG_CHANNEL_CITY, locale);
             char const* nameExt = (channel->flags & CHANNEL_DBC_FLAG_CITY_ONLY) ? cityName.c_str() : zoneName.c_str();
 
             std::array<char, 128> buffer{};
@@ -57,6 +69,7 @@ void WorldSession::HandleJoinChannel(WorldPacket& recvPacket)
                 channelName = buffer.data();
             }
         }
+        //End By leewheel
     }
 
     if (channelName.empty())

@@ -158,18 +158,27 @@ public:
 
     virtual std::string const* GetModuleString(std::string module, uint32 id) const;
 
+    //By leewheel 20261228 模块词条缺失时 GetModuleString 返回空指针，此处统一防空防崩
     template<typename... Args>
     void PSendModuleSysMessage(std::string module, uint32 id, Args&&... args)
     {
         if (HasSession())
-            SendSysMessage(PGetParseModuleString(module, id, std::forward<Args>(args)...));
+        {
+            std::string msg = PGetParseModuleString(module, id, std::forward<Args>(args)...);
+            if (!msg.empty())
+                SendSysMessage(msg);
+        }
     }
 
     template<typename... Args>
     std::string PGetParseModuleString(std::string module, uint32 id, Args&&... args) const
     {
-        return Acore::StringFormat(GetModuleString(module, id)->c_str(), std::forward<Args>(args)...);
+        std::string const* str = GetModuleString(module, id);
+        if (!str || str->empty())
+            return {};
+        return Acore::StringFormat(*str, std::forward<Args>(args)...);
     }
+    //End By leewheel
 
     void SendErrorMessage(uint32 entry);
     void SendErrorMessage(std::string_view str, bool escapeCharacters);

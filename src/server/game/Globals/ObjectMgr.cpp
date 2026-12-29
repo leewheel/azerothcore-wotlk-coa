@@ -9877,7 +9877,9 @@ std::string const* ObjectMgr::GetModuleString(std::string module, uint32 id, Loc
 
     LOG_ERROR("sql.sql", "Module string module {} id {} not found in DB.", module, id);
 
-    return (std::string*)"error";
+    //By leewheel 20261228 缺失词条严禁返回字面量强转的伪 std::string*（会导致解引用野指针崩溃）
+    return nullptr;
+    //End By leewheel
 }
 
 bool ObjectMgr::LoadAcoreStrings()

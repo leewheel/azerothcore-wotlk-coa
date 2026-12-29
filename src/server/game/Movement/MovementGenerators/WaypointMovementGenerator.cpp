@@ -72,7 +72,10 @@ void WaypointMovementGenerator<Creature>::DoInitialize(Creature* creature)
     {
         // 有主人的召唤宠物（如萨满土元素）不会用 waypoint 巡走；它被塞进 waypoint 生成器属误报，
         // 直接静默返回（生成器 no-op，宠物跟随/战斗走 CONTROLLED 槽不受影响），避免污染错误日志。//By leewheel 2026年10月29日
-        if (creature->IsPet() && creature->GetCharmerOrOwnerPlayerOrPlayerItself())
+        //By leewheel 20261229 宠物在载入/主人下线切换窗口 owner 指针可能尚未绑定，
+        //  GetCharmerOrOwnerPlayerOrPlayerItself() 返回 null 会让豁免失效并误写 Errors.log；
+        //  只要单位本身是 Pet（Unit::IsPet 或 Pet GUID）即静默返回，不再依赖 owner 指针。
+        if (creature->IsPet() || creature->GetGUID().IsPet())
             return;
 
         LOG_ERROR("sql.sql", "WaypointMovementGenerator::DoInitialize: creature {} ({}) doesn't have waypoint path id: {}",

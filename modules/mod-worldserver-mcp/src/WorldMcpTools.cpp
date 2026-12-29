@@ -1,6 +1,10 @@
 #include "WorldMcpTools.h"
 #include "WorldMcpJson.h"
 #include "WorldMcpRuntime.h"
+#include "WorldMcpAuth.h"
+#include "WorldMcpExt.h"
+//By leewheel 20261226 引入 scope 鉴权与扩展工具集合
+//End By leewheel
 
 #include "Config.h"
 #include "DatabaseEnv.h"
@@ -23,7 +27,9 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <random>
+#include <unordered_map>
 #include <shared_mutex>
 #include <sstream>
 #include <stdexcept>
@@ -38,7 +44,7 @@ namespace WorldMcp
     namespace
     {
         constexpr char const* McpServerName = "worldserver-mcp";
-        constexpr char const* McpServerVersion = "1.0.0";
+        constexpr char const* McpServerVersion = "2.0.0";
 
         struct ToolError : std::runtime_error
         {
@@ -267,16 +273,18 @@ namespace WorldMcp
         {
             Settings settings = GetSettings();
 
-            Json snapshot = Json::Object();
+            //By leewheel 20261226 改用 shared_ptr 堆状态块，杜绝超时返回后栈引用悬垂
+            //End By leewheel
+            auto snapshot = std::make_shared<Json>(Json::Object());
             std::string error;
-            bool ok = RunOnWorldThread([&snapshot]()
+            bool ok = RunOnWorldThread([snapshot]()
             {
-                snapshot.Set("onlinePlayers", static_cast<int64_t>(sWorldSessionMgr->GetPlayerCount()));
-                snapshot.Set("activeSessions", static_cast<int64_t>(sWorldSessionMgr->GetActiveSessionCount()));
-                snapshot.Set("queuedSessions", static_cast<int64_t>(sWorldSessionMgr->GetQueuedSessionCount()));
-                snapshot.Set("maxOnlinePlayers", static_cast<int64_t>(sWorldSessionMgr->GetMaxPlayerCount()));
-                snapshot.Set("playerLimit", static_cast<int64_t>(sWorldSessionMgr->GetPlayerAmountLimit()));
-                snapshot.Set("worldStopping", World::IsStopped());
+                snapshot->Set("onlinePlayers", static_cast<int64_t>(sWorldSessionMgr->GetPlayerCount()));
+                snapshot->Set("activeSessions", static_cast<int64_t>(sWorldSessionMgr->GetActiveSessionCount()));
+                snapshot->Set("queuedSessions", static_cast<int64_t>(sWorldSessionMgr->GetQueuedSessionCount()));
+                snapshot->Set("maxOnlinePlayers", static_cast<int64_t>(sWorldSessionMgr->GetMaxPlayerCount()));
+                snapshot->Set("playerLimit", static_cast<int64_t>(sWorldSessionMgr->GetPlayerAmountLimit()));
+                snapshot->Set("worldStopping", World::IsStopped());
             }, 5000, error);
             if (!ok)
                 throw ToolError("读取服务端状态失败：" + error);
@@ -292,7 +300,7 @@ namespace WorldMcp
             out.Set("version", McpServerVersion);
             out.Set("uptimeSeconds", static_cast<int64_t>(UptimeSeconds()));
             out.Set("mcp", std::move(mcp));
-            out.Set("world", std::move(snapshot));
+            out.Set("world", *snapshot);
             return out;
         }
 
@@ -303,10 +311,10 @@ namespace WorldMcp
             TryGetUnsigned(args, "offset", offset);
             std::string filter = ToLower(Trim(args.GetString("name", "")));
 
-            Json players = Json::Array();
-            uint64_t total = 0;
+            struct OnlinePlayersState { uint64_t total = 0; Json players = Json::Array(); };
+            auto st = std::make_shared<OnlinePlayersState>();
             std::string error;
-            bool ok = RunOnWorldThread([&]()
+            bool ok = RunOnWorldThread([st, filter, offset, limit]()
             {
                 std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
                 for (auto const& entry : ObjectAccessor::GetPlayers())
@@ -316,22 +324,22 @@ namespace WorldMcp
                         continue;
                     if (!filter.empty() && ToLower(player->GetName()).find(filter) == std::string::npos)
                         continue;
-                    ++total;
-                    if (total <= offset)
+                    ++st->total;
+                    if (st->total <= offset)
                         continue;
-                    if (players.Size() >= limit)
+                    if (st->players.Size() >= limit)
                         continue;
-                    players.Push(BuildPlayerBrief(player));
+                    st->players.Push(BuildPlayerBrief(player));
                 }
             }, 5000, error);
             if (!ok)
                 throw ToolError("读取在线玩家失败：" + error);
 
             Json out = Json::Object();
-            out.Set("total", static_cast<int64_t>(total));
+            out.Set("total", static_cast<int64_t>(st->total));
             out.Set("offset", static_cast<int64_t>(offset));
             out.Set("limit", static_cast<int64_t>(limit));
-            out.Set("players", std::move(players));
+            out.Set("players", st->players);
             return out;
         }
 
@@ -343,9 +351,9 @@ namespace WorldMcp
             if (name.empty() && !hasGuid)
                 throw ToolError("需要提供 name 或 guid 之一");
 
-            Json found;
+            auto found = std::make_shared<Json>();
             std::string error;
-            bool ok = RunOnWorldThread([&]()
+            bool ok = RunOnWorldThread([found, hasGuid, guid, name]()
             {
                 std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
                 for (auto const& entry : ObjectAccessor::GetPlayers())
@@ -357,15 +365,15 @@ namespace WorldMcp
                         continue;
                     if (!name.empty() && !NameEquals(player->GetName(), name))
                         continue;
-                    found = BuildPlayerDetail(player);
+                    *found = BuildPlayerDetail(player);
                     break;
                 }
             }, 5000, error);
             if (!ok)
                 throw ToolError("读取玩家信息失败：" + error);
-            if (found.IsNull())
+            if (found->IsNull())
                 throw ToolError("该玩家当前不在线（本工具只查询在线角色）");
-            return found;
+            return *found;
         }
 
         Json BuildSpawnRow(Field* f, bool isCreature)
@@ -459,9 +467,11 @@ namespace WorldMcp
             uint64_t guid = 0;
             bool hasEntry = TryGetUnsigned(args, "entry", entry);
             bool hasGuid = TryGetUnsigned(args, "guid", guid);
+            if (!hasGuid)
+                hasGuid = TryGetUnsigned(args, "spawnGuid", guid);
             std::string name = Trim(args.GetString("name", ""));
             if (!hasEntry && !hasGuid && name.empty())
-                throw ToolError("需要提供 entry、guid 或 name 之一");
+                throw ToolError("需要提供 entry、spawnGuid（或 guid，指 gameobject.guid 数据库刷新行号）或 name 之一");
             uint64_t spawnLimit = ReadLimit(args, "spawnLimit", 20, 100);
 
             if (hasGuid)
@@ -498,11 +508,16 @@ namespace WorldMcp
                 return out;
             }
 
+            //By leewheel 20261226 支持中文名查询 gameobject_template_locale.name（zhCN）
+            //End By leewheel
             std::string where;
             if (hasEntry)
                 where = "`entry` = " + std::to_string(entry);
             else
-                where = "`name` LIKE '%" + EscapeSql(name) + "%'";
+            {
+                std::string const esc = EscapeSql(name);
+                where = "(`name` LIKE '%" + esc + "%' OR `entry` IN (SELECT `entry` FROM `gameobject_template_locale` WHERE `locale` = 'zhCN' AND `name` LIKE '%" + esc + "%'))";
+            }
 
             std::string sql = "SELECT `entry`, `type`, `name`, `displayId`, `size`, `Data0`, `Data1`, `Data10`, `AIName`, `ScriptName` "
                               "FROM `gameobject_template` WHERE " + where + " ORDER BY `entry` LIMIT 10";
@@ -526,6 +541,9 @@ namespace WorldMcp
                     tpl.Set("data10", FieldToInt(f[7]));
                     tpl.Set("aiName", FieldToTextOrNull(f[8]));
                     tpl.Set("scriptName", FieldToTextOrNull(f[9]));
+                    bool const isChest = FieldToInt(f[1]) == 3;
+                    tpl.Set("lootId", static_cast<int64_t>(isChest ? FieldToInt(f[6]) : 0));
+                    tpl.Set("isWorldforgedPickup", FieldToText(f[9]) == "worldforged_pickup");
 
                     std::string idText = std::to_string(entryId);
                     int64_t spawnCount = 0;
@@ -551,8 +569,43 @@ namespace WorldMcp
                 } while (result->NextRow());
             }
 
+            //By leewheel 20261226 给匹配结果补 zhCN 中文名
+            //End By leewheel
+            std::string entryIds;
+            for (Json const& m : matches.Items())
+                entryIds += (entryIds.empty() ? "" : ",") + std::to_string(m.GetInt("entry", 0));
+            Json withZh = Json::Array();
+            if (!entryIds.empty())
+            {
+                std::vector<std::pair<int64_t, std::string>> zhNames;
+                if (QueryResult zr = WorldDatabase.Query(
+                        "SELECT `entry`, `name` FROM `gameobject_template_locale` WHERE `locale` = 'zhCN' AND `entry` IN (" + entryIds + ")"))
+                    do
+                    {
+                        Field* zf = zr->Fetch();
+                        zhNames.emplace_back(FieldToInt(zf[0]), FieldToText(zf[1]));
+                    } while (zr->NextRow());
+                for (Json const& m : matches.Items())
+                {
+                    Json copy = m;
+                    int64_t const eid = m.GetInt("entry", 0);
+                    std::string zh;
+                    for (auto const& kv : zhNames)
+                        if (kv.first == eid)
+                        {
+                            zh = kv.second;
+                            break;
+                        }
+                    copy.Set("nameZh", zh);
+                    withZh.Push(std::move(copy));
+                }
+            }
+            else
+                withZh = matches;
+
             Json out = Json::Object();
-            out.Set("matches", std::move(matches));
+            out.Set("matches", std::move(withZh));
+            out.Set("guidFieldNote", "guid 与 spawnGuid 参数均指 gameobject.guid（数据库刷新点稳定 ID），不是运行时局部对象 GUID");
             return out;
         }
 
@@ -564,11 +617,16 @@ namespace WorldMcp
             if (!hasId && title.empty())
                 throw ToolError("需要提供 id 或 title 之一");
 
+            //By leewheel 20261226 支持中文标题查询 quest_template_locale.Title（zhCN）
+            //End By leewheel
             std::string where;
             if (hasId)
                 where = "`ID` = " + std::to_string(id);
             else
-                where = "`LogTitle` LIKE '%" + EscapeSql(title) + "%'";
+            {
+                std::string const esc = EscapeSql(title);
+                where = "(`LogTitle` LIKE '%" + esc + "%' OR `ID` IN (SELECT `ID` FROM `quest_template_locale` WHERE `locale` = 'zhCN' AND `Title` LIKE '%" + esc + "%'))";
+            }
 
             std::string sql =
                 "SELECT `ID`, `LogTitle`, `QuestLevel`, `MinLevel`, `QuestSortID`, `Flags`, `RewardMoney`, "
@@ -687,8 +745,37 @@ namespace WorldMcp
                 } while (result->NextRow());
             }
 
+            //By leewheel 20261226 为每个匹配任务补 titleZh 中文字段
+            //End By leewheel
+            std::string idsList;
+            for (Json const& m : matches.Items())
+                idsList += (idsList.empty() ? "" : ",") + std::to_string(m.GetInt("id", 0));
+            std::vector<std::pair<int64_t, std::string>> zhTitles;
+            if (!idsList.empty())
+                if (QueryResult zr = WorldDatabase.Query("SELECT `ID`, `Title` FROM `quest_template_locale` WHERE `locale` = 'zhCN' AND `ID` IN (" + idsList + ")"))
+                    do
+                    {
+                        Field* zf = zr->Fetch();
+                        zhTitles.emplace_back(FieldToInt(zf[0]), FieldToText(zf[1]));
+                    } while (zr->NextRow());
+            Json finalMatches = Json::Array();
+            for (Json const& m : matches.Items())
+            {
+                Json copy = m;
+                int64_t const qid = m.GetInt("id", 0);
+                std::string zh;
+                for (auto const& kv : zhTitles)
+                    if (kv.first == qid)
+                    {
+                        zh = kv.second;
+                        break;
+                    }
+                copy.Set("titleZh", zh.empty() ? m.GetString("title", "") : zh);
+                finalMatches.Push(std::move(copy));
+            }
+
             Json out = Json::Object();
-            out.Set("matches", std::move(matches));
+            out.Set("matches", std::move(finalMatches));
             return out;
         }
 
@@ -745,7 +832,7 @@ namespace WorldMcp
             return out;
         }
 
-        // 去掉字符串字面量，防止分号藏在字符串里被误判
+        // 去掉字符串字面量与 SQL 注释（-- 、# 行注释与 /* */ 块注释），防分号/关键字藏在注释或字符串里绕过检查
         std::string StripSqlStringLiterals(std::string const& sql)
         {
             std::string out;
@@ -760,14 +847,14 @@ namespace WorldMcp
                     char quote = inSingle ? '\'' : '"';
                     if (c == '\\' && i + 1 < sql.size())
                     {
-                        ++i; // 跳过被转义的字符
+                        ++i;
                         continue;
                     }
                     if (c == quote)
                     {
                         if (i + 1 < sql.size() && sql[i + 1] == quote)
                         {
-                            ++i; // 连续两个引号是字面量引号
+                            ++i;
                             continue;
                         }
                         inSingle = false;
@@ -783,6 +870,25 @@ namespace WorldMcp
                 if (c == '"')
                 {
                     inDouble = true;
+                    continue;
+                }
+                //By leewheel 20261226 SQL 注释剥离，防注释里藏分号或注释掉安全校验
+                //End By leewheel
+                if (c == '#' || (c == '-' && i + 1 < sql.size() && sql[i + 1] == '-'))
+                {
+                    while (i < sql.size() && sql[i] != '\n')
+                        ++i;
+                    out.push_back(' ');
+                    continue;
+                }
+                if (c == '/' && i + 1 < sql.size() && sql[i + 1] == '*')
+                {
+                    i += 2;
+                    while (i + 1 < sql.size() && !(sql[i] == '*' && sql[i + 1] == '/'))
+                        ++i;
+                    if (i + 1 < sql.size())
+                        ++i; // 指到闭合 '/' 的下标前一位，循环 ++i 后跳过 '/'
+                    out.push_back(' ');
                     continue;
                 }
                 out.push_back(c);
@@ -870,6 +976,11 @@ namespace WorldMcp
 
             uint64_t maxAllowed = std::min<uint64_t>(settings.maxSqlRows, 200);
             uint64_t limit = ReadLimit(args, "limit", 50, maxAllowed);
+
+            //By leewheel 20261226 外层 SQL 未显式带 LIMIT 时自动追加行数上限，防止一次把百万行拉进内存
+            //End By leewheel
+            if (firstWord == "select" && lower.find("limit") == std::string::npos)
+                sql += " LIMIT " + std::to_string(std::max<uint64_t>(limit, 100));
 
             QueryResult result = RunQuery(kind, sql);
             Json columns = Json::Array();
@@ -994,10 +1105,11 @@ namespace WorldMcp
             if (message.size() > 2000)
                 throw ToolError("公告内容过长（上限 2000 字节）");
 
+            auto msgCopy = std::make_shared<std::string>(message);
             std::string error;
-            bool ok = RunOnWorldThread([&message]()
+            bool ok = RunOnWorldThread([msgCopy]()
             {
-                sWorldSessionMgr->SendServerMessage(SERVER_MSG_STRING, message);
+                sWorldSessionMgr->SendServerMessage(SERVER_MSG_STRING, *msgCopy);
             }, 5000, error);
             if (!ok)
                 throw ToolError("发送全服公告失败：" + error);
@@ -1078,9 +1190,9 @@ namespace WorldMcp
 
         std::string OnlineBotName(uint32 guid)
         {
-            std::string name;
+            auto name = std::make_shared<std::string>();
             std::string error;
-            bool ok = RunOnWorldThread([&]()
+            bool ok = RunOnWorldThread([name, guid]()
             {
                 std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
                 for (auto const& entry : ObjectAccessor::GetPlayers())
@@ -1088,13 +1200,13 @@ namespace WorldMcp
                     Player* p = entry.second;
                     if (p && p->GetGUID().GetCounter() == guid)
                     {
-                        name = p->GetName();
+                        *name = p->GetName();
                         break;
                     }
                 }
             }, 3000, error);
             (void)ok;
-            return name;
+            return *name;
         }
 
         Json ToolBotPersonaPending(Json const& args)
@@ -1560,13 +1672,13 @@ namespace WorldMcp
                 },
                 {
                     "gameobject_lookup",
-                    "查询物件模板/刷新点：支持 guid（精确刷新点，含模板字段）、entry 或名字子串，返回模板字段、刷新点总数与坐标列表。",
+                    "查询物件模板/刷新点：支持 spawnGuid/guid（gameobject.guid 数据库刷新行稳定 ID）、entry 或中/英文名字子串（支持 zhCN 中文名），返回中文名、掉落 ID、世界铸造标记与刷新点坐标。",
                     ParseSchema(R"({"type":"object","properties":{"entry":{"type":"integer","description":"物件模板 entry"},"guid":{"type":"integer","description":"刷新点 guid（精确查单个物件）"},"name":{"type":"string","description":"物件名字子串"},"spawnLimit":{"type":"integer","minimum":1,"maximum":100,"description":"每个模板返回的刷新点上限，默认 20"}},"additionalProperties":false})"),
                     &ToolGameObjectLookup
                 },
                 {
                     "quest_lookup",
-                    "查询任务模板：支持任务 ID 或标题子串，返回等级、目标（NPC/物件/物品）、奖励物品与金钱、任务描述与 addon 标记。",
+                    "查询任务模板：支持任务 ID、英文标题子串或中文标题（zhCN 匹配 quest_template_locale.Title），返回中英文标题、目标、需求物品、奖励与描述。",
                     ParseSchema(R"({"type":"object","properties":{"id":{"type":"integer","description":"任务 ID"},"title":{"type":"string","description":"任务标题子串"}},"additionalProperties":false})"),
                     &ToolQuestLookup
                 },
@@ -1686,62 +1798,113 @@ namespace WorldMcp
             return content;
         }
 
-        bool ConstantTimeEquals(std::string const& a, std::string const& b)
+        //By leewheel 20261226 Host/Origin 白名单、会话绑定与扩展工具索引（替换旧单一全局 Token 与 URL token 鉴权）
+        //End By leewheel
+        std::string HostOnlyFromHeader(std::string const& headerValue)
         {
-            if (a.size() != b.size())
-                return false;
-            unsigned char diff = 0;
-            for (size_t i = 0; i < a.size(); ++i)
-                diff |= static_cast<unsigned char>(a[i] ^ b[i]);
-            return diff == 0;
+            std::string s = ToLower(Trim(headerValue));
+            if (s.empty())
+                return s;
+            if (s.front() == '[')
+            {
+                size_t const end = s.find(']');
+                return end != std::string::npos ? s.substr(1, end - 1) : s;
+            }
+            size_t const colon = s.find(':');
+            return colon != std::string::npos ? s.substr(0, colon) : s;
         }
 
-        bool IsAuthorized(IncomingRequest const& request, Settings const& settings, std::string const& query)
+        bool IsHostHeaderAllowed(std::string const& hostHeader, Settings const& settings)
         {
-            if (settings.token.empty())
+            std::string const h = HostOnlyFromHeader(hostHeader);
+            if (h.empty() || h == "127.0.0.1" || h == "localhost" || h == "::1")
                 return true;
+            return h == ToLower(settings.bindAddress);
+        }
 
-            std::string presented;
-            if (!request.tokenHeader.empty())
-                presented = Trim(request.tokenHeader);
-            else if (!request.authorization.empty())
+        bool IsOriginHeaderAllowed(std::string const& origin, Settings const& settings)
+        {
+            std::string const o = ToLower(Trim(origin));
+            if (o.empty())
+                return true; // 非浏览器 MCP 客户端一般不发送 Origin
+            size_t const schemeEnd = o.find("://");
+            std::string rest = schemeEnd != std::string::npos ? o.substr(schemeEnd + 3) : o;
+            size_t const slash = rest.find('/');
+            if (slash != std::string::npos)
+                rest = rest.substr(0, slash);
+            return IsHostHeaderAllowed(rest, settings);
+        }
+
+        struct McpSessionInfo
+        {
+            std::string agentId;
+            uint64_t lastSeenMs = 0;
+        };
+
+        std::mutex g_sessionMutex;
+        std::unordered_map<std::string, McpSessionInfo> g_sessions;
+
+        //By leewheel 20261228 Agent 连接上线提示节流状态（单调时钟毫秒，0 表示尚未发过）
+        std::atomic<int64_t> g_lastAgentConnectNoticeMs{ 0 };
+
+        uint64_t NowMsLocal()
+        {
+            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+        }
+
+        // Agent 完成 MCP initialize 握手且已通过鉴权后，向游戏内全服发一条小助手上线提示（带冷却窗口防刷屏）
+        void NotifyAgentConnectedInGame()
+        {
+            Settings const st = GetSettings();
+            if (!st.announceOnAgentConnect || st.agentConnectNotice.empty())
+                return;
+
+            uint64_t const nowMs = NowMsLocal();
+            int64_t const cooldownMs = static_cast<int64_t>(st.agentConnectNoticeCooldownSec) * 1000LL;
+            int64_t prev = g_lastAgentConnectNoticeMs.load(std::memory_order_relaxed);
+            while (cooldownMs == 0 || prev == 0 || static_cast<int64_t>(nowMs) - prev >= cooldownMs)
             {
-                std::string auth = Trim(request.authorization);
-                if (StartsWith(ToLower(auth), "bearer "))
-                    presented = Trim(auth.substr(7));
-                else
-                    presented = auth;
-            }
-            else if (!query.empty())
-            {
-                size_t pos = 0;
-                while (pos < query.size())
+                if (g_lastAgentConnectNoticeMs.compare_exchange_weak(prev, static_cast<int64_t>(nowMs)))
                 {
-                    size_t end = query.find('&', pos);
-                    std::string pair = query.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
-                    if (StartsWith(pair, "token="))
+                    std::string const notice = st.agentConnectNotice;
+                    PostWorldAction([notice]()
                     {
-                        presented = pair.substr(6);
-                        break;
-                    }
-                    if (end == std::string::npos)
-                        break;
-                    pos = end + 1;
+                        sWorldSessionMgr->SendServerMessage(SERVER_MSG_STRING, notice);
+                    });
+                    LOG_INFO("module.worldmcp", "MCP Agent 连接上线提示已投递世界线程：{}", notice);
+                    break;
                 }
+                // CAS 失败说明别的线程刚发过，prev 已刷新为新时间戳，下一轮 while 条件自然拦截
             }
-            return ConstantTimeEquals(presented, settings.token);
+        }
+        //End By leewheel
+
+        std::vector<ExtToolDef> const& ExtToolList()
+        {
+            static std::vector<ExtToolDef> const list = BuildExtTools();
+            return list;
+        }
+
+        ToolDef const* FindBuiltinTool(std::string const& name)
+        {
+            for (ToolDef const& tool : ToolList())
+                if (tool.name == name)
+                    return &tool;
+            return nullptr;
+        }
+
+        ExtToolDef const* FindExtTool(std::string const& name)
+        {
+            for (ExtToolDef const& tool : ExtToolList())
+                if (tool.name == name)
+                    return &tool;
+            return nullptr;
         }
 
         std::string GenerateSessionId()
         {
-            static std::atomic<uint64_t> counter{ 0 };
-            std::random_device rd;
-            uint64_t a = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
-            uint64_t b = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ (++counter);
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "wmcp-%016llx-%08llx",
-                static_cast<unsigned long long>(a), static_cast<unsigned long long>(b & 0xFFFFFFFFULL));
-            return buf;
+            return "wmcp-" + Sha256Hex(RandomHex(24)).substr(0, 32);
         }
     }
 
@@ -1753,18 +1916,16 @@ namespace WorldMcp
             r.status = status;
             r.body = std::move(body);
             r.sessionId = std::move(sessionId);
+            if (body.empty())
+                r.contentType.clear();
             return r;
         };
 
         std::string method = ToUpper(request.method);
         std::string target = request.target;
-        std::string query;
         size_t qpos = target.find('?');
         if (qpos != std::string::npos)
-        {
-            query = target.substr(qpos + 1);
             target.resize(qpos);
-        }
         while (target.size() > 1 && target.back() == '/')
             target.pop_back();
 
@@ -1778,15 +1939,22 @@ namespace WorldMcp
             health.Set("version", McpServerVersion);
             health.Set("uptimeSeconds", static_cast<int64_t>(UptimeSeconds()));
             health.Set("writeEnabled", settings.allowWrite);
-            health.Set("toolCount", static_cast<int64_t>(ToolList().size()));
+            health.Set("toolCount", static_cast<int64_t>(ToolList().size() + ExtToolList().size()));
             return makeJsonReply(200, health.Dump());
         }
 
-        if (!IsAuthorized(request, settings, query))
+        // 安全头校验：Host 白名单防 DNS rebinding，Origin 非本机拒绝（防网页 CSRF）
+        if (!IsHostHeaderAllowed(request.host, settings))
         {
             Json err = Json::Object();
-            err.Set("error", "未授权：请提供正确的 MCP 令牌（Authorization: Bearer <令牌> 或 X-Mcp-Token 请求头）");
-            return makeJsonReply(401, err.Dump());
+            err.Set("error", "拒绝访问：Host 头不在本机白名单内");
+            return makeJsonReply(403, err.Dump());
+        }
+        if (!IsOriginHeaderAllowed(request.origin, settings))
+        {
+            Json err = Json::Object();
+            err.Set("error", "拒绝访问：Origin 跨站来源不被本机 MCP 允许");
+            return makeJsonReply(403, err.Dump());
         }
 
         if (target != "/mcp")
@@ -1796,15 +1964,38 @@ namespace WorldMcp
             return makeJsonReply(404, err.Dump());
         }
 
+        // 强制通过自定义头 API Key 鉴权（取消 ?token= 参数，空令牌不再放行）
+        Caller caller;
+        std::string authError;
+        if (!Authenticate(request, caller, authError))
+        {
+            Json err = Json::Object();
+            err.Set("error", authError);
+            return makeJsonReply(401, err.Dump());
+        }
+
+        if (!CheckRateLimit(caller))
+        {
+            Json err = Json::Object();
+            err.Set("error", "请求过于频繁：已超过该 API Key 每分钟调用次数上限，请稍后重试");
+            return makeJsonReply(429, err.Dump());
+        }
+
         if (method == "DELETE")
+        {
+            if (!request.sessionHeader.empty())
+            {
+                std::lock_guard<std::mutex> lock(g_sessionMutex);
+                auto it = g_sessions.find(request.sessionHeader);
+                if (it != g_sessions.end() && (it->second.agentId == caller.agentId || caller.IsAdmin()))
+                    g_sessions.erase(it);
+            }
             return makeJsonReply(200, "{\"ok\":true}");
+        }
 
         if (method != "POST")
         {
-            HttpReply r;
-            r.status = 405;
-            r.body = "{\"error\":\"MCP 端点只接受 POST 请求（本服务不提供服务端推送流）\"}";
-            return r;
+            return makeJsonReply(405, "{\"error\":\"MCP 端点只接受 POST 请求（本服务不提供服务端 SSE 推送流）\"}");
         }
 
         Json message;
@@ -1826,10 +2017,14 @@ namespace WorldMcp
         bool isNotification = (idPtr == nullptr) || StartsWith(rpcMethod, "notifications/");
         if (isNotification)
         {
-            HttpReply r;
-            r.status = 202;
-            r.contentType = "application/json; charset=utf-8";
-            return r;
+            if (rpcMethod == "notifications/initialized" && !request.sessionHeader.empty())
+            {
+                std::lock_guard<std::mutex> lock(g_sessionMutex);
+                auto it = g_sessions.find(request.sessionHeader);
+                if (it != g_sessions.end() && it->second.agentId == caller.agentId)
+                    it->second.lastSeenMs = NowMsLocal();
+            }
+            return makeJsonReply(202, std::string());
         }
 
         Json id = *idPtr;
@@ -1842,8 +2037,28 @@ namespace WorldMcp
         if (rpcMethod == "initialize")
         {
             std::string clientVersion = params.GetString("protocolVersion", "2025-03-26");
+            std::string const negotiated = (clientVersion == "2025-03-26" || clientVersion == "2024-11-05" ||
+                                            clientVersion == "2025-06-18") ? clientVersion : "2025-03-26";
+
+            std::string const sessionId = GenerateSessionId();
+            {
+                std::lock_guard<std::mutex> lock(g_sessionMutex);
+                uint64_t const nowMs = NowMsLocal();
+                for (auto it = g_sessions.begin(); it != g_sessions.end();)
+                {
+                    if (nowMs > it->second.lastSeenMs && nowMs - it->second.lastSeenMs > 1800000ULL)
+                        it = g_sessions.erase(it);
+                    else
+                        ++it;
+                }
+                g_sessions[sessionId] = { caller.agentId, nowMs };
+            }
+            //By leewheel 20261228 Agent 连接上线提示（鉴权通过并创建会话后触发）
+            NotifyAgentConnectedInGame();
+            //End By leewheel
+
             Json result = Json::Object();
-            result.Set("protocolVersion", clientVersion);
+            result.Set("protocolVersion", negotiated);
             Json toolsCap = Json::Object();
             toolsCap.Set("listChanged", false);
             Json caps = Json::Object();
@@ -1853,12 +2068,36 @@ namespace WorldMcp
             info.Set("name", McpServerName);
             info.Set("version", McpServerVersion);
             result.Set("serverInfo", std::move(info));
-            result.Set("instructions", "Conquest of Azeroth worldserver 的机器人聊天接管接口：先用 bot_persona_list / bot_persona_set 查看并配置机器人个性（已有个性的不覆盖，除非玩家显式 player_override）；循环调用 bot_chat_pending 取待发言请求、bot_chat_reply 按个性回复台词，每句最多 30 字（空字符串=保持沉默），45 秒未回复自动回退本地台词；可用 bot_topic_start 发起多机器人对话题的讨论，服务端按 4~9 秒错峰排班，bot_topic_status 查看进度。另有只读观测与白名单运维工具。");
+            result.Set("instructions",
+                "worldserver MCP 2.0：① 玩家在游戏内输入 .小助手 <描述> 提交反馈（自动带坐标、周边 GameObject/世界铸造高度信息、任务进度与掉落链）。"
+                "② 处理反馈的标准流程：agent_register 报到 → feedback_poll（或 feedback_claim）原子认领 → 用 feedback_get / quest_diagnose / placement_check 深入取证 → "
+                "按修复时机分流：live_safe 用 repair_grant_item（受防超发护栏）；等玩家下线则 feedback_transition 改为 waiting_player_logout 并提交 waitingPlayerGuids，服务端在确认玩家离线后自动推进为 ready_to_fix，"
+                "再调 offline_repair_permit + offline_repair_execute 做白名单事务修复；需改源码/DBC/批量刷新点则改代码与幂等迁移后用 repair_submit_artifact 登记为 awaiting_maintenance，绝不自行重启服务。"
+                "③ 反馈进度可 feedback_reply / feedback_transition 通知玩家，终态必须 repair_complete 附 verifyJson 验证证据。"
+                "④ 机器人聊天接管工具（bot_*）需在 bot:manage scope 下使用。严禁向非本进程连接池的库写入数据。");
             Json resp = Json::Object();
             resp.Set("jsonrpc", "2.0");
             resp.Set("id", id);
             resp.Set("result", std::move(result));
-            return makeJsonReply(200, resp.Dump(), GenerateSessionId());
+            return makeJsonReply(200, resp.Dump(), sessionId);
+        }
+
+        // 非 initialize 请求若携带 Mcp-Session-Id，校验会话存在且与当前 Key 的 agentId 一致（防会话盗用）
+        if (!request.sessionHeader.empty())
+        {
+            std::lock_guard<std::mutex> lock(g_sessionMutex);
+            auto it = g_sessions.find(request.sessionHeader);
+            if (it == g_sessions.end())
+            {
+                return makeJsonReply(404, MakeRpcError(id, -32001, "MCP 会话不存在或已过期，请重新发送 initialize").Dump());
+            }
+            if (it->second.agentId != caller.agentId && !caller.IsAdmin())
+            {
+                Json err = Json::Object();
+                err.Set("error", "会话不属于当前调用方身份");
+                return makeJsonReply(403, err.Dump());
+            }
+            it->second.lastSeenMs = NowMsLocal();
         }
 
         if (rpcMethod == "ping")
@@ -1875,6 +2114,18 @@ namespace WorldMcp
             Json tools = Json::Array();
             for (ToolDef const& tool : ToolList())
             {
+                if (!IsToolVisible(caller, tool.name))
+                    continue;
+                Json t = Json::Object();
+                t.Set("name", tool.name);
+                t.Set("description", tool.description);
+                t.Set("inputSchema", tool.schema);
+                tools.Push(std::move(t));
+            }
+            for (ExtToolDef const& tool : ExtToolList())
+            {
+                if (!IsToolVisible(caller, tool.name))
+                    continue;
                 Json t = Json::Object();
                 t.Set("name", tool.name);
                 t.Set("description", tool.description);
@@ -1897,32 +2148,73 @@ namespace WorldMcp
             if (Json const* a = params.Find("arguments"); a && a->IsObject())
                 args = *a;
 
-            ToolDef const* found = nullptr;
-            for (ToolDef const& tool : ToolList())
-            {
-                if (tool.name == name)
-                {
-                    found = &tool;
-                    break;
-                }
-            }
-            if (!found)
+            ToolDef const* builtin = FindBuiltinTool(name);
+            ExtToolDef const* ext = builtin ? nullptr : FindExtTool(name);
+            if (!builtin && !ext)
                 return makeJsonReply(200, MakeRpcError(id, -32602, "未知工具：" + name).Dump());
 
+            uint64_t const ticketIdForAudit = static_cast<uint64_t>(args.GetInt("id", 0));
+            auto const tStart = std::chrono::steady_clock::now();
+            auto durationMs = [&tStart]() -> uint32_t
+            {
+                return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - tStart).count());
+            };
+
+            std::string denyReason;
+            if (!IsToolCallAllowed(caller, name, args, denyReason))
+            {
+                RecordAudit(caller, name, ticketIdForAudit, false, durationMs(), denyReason);
+                Json content = MakeToolContent(denyReason, true);
+                Json resp = Json::Object();
+                resp.Set("jsonrpc", "2.0");
+                resp.Set("id", id);
+                resp.Set("result", std::move(content));
+                return makeJsonReply(200, resp.Dump());
+            }
+
             Json content;
+            bool ok = true;
+            std::string errMsg;
             try
             {
-                Json output = found->handler(args);
-                content = MakeToolContent(output.Dump(), false);
+                Json output = builtin ? builtin->handler(args) : ext->handler(args, caller);
+                std::string const textDump = output.Dump();
+                content = MakeToolContent(textDump, false);
+                if (output.IsObject())
+                    content.Set("structuredContent", std::move(output));
+                else
+                {
+                    Json wrap = Json::Object();
+                    wrap.Set("result", std::move(output));
+                    content.Set("structuredContent", std::move(wrap));
+                }
             }
             catch (ToolError const& e)
             {
-                content = MakeToolContent(e.what(), true);
+                ok = false;
+                errMsg = e.what();
+                content = MakeToolContent(errMsg, true);
+            }
+            catch (McpToolError const& e)
+            {
+                ok = false;
+                errMsg = e.what();
+                content = MakeToolContent(errMsg, true);
             }
             catch (std::exception const& e)
             {
-                content = MakeToolContent(std::string("工具执行异常：") + e.what(), true);
+                ok = false;
+                errMsg = std::string("工具执行异常：") + e.what();
+                content = MakeToolContent(errMsg, true);
             }
+
+            // 审计绝不记录工具返回内容（避免把 agent_key_issue 的明文 apiKey 写进审计表）
+            std::string auditSummary = ok ? std::string("调用成功") : TruncateText(errMsg, 200);
+            if (ok && name != "agent_key_issue" && ticketIdForAudit)
+                auditSummary = "成功处理工单 #" + std::to_string(ticketIdForAudit);
+            RecordAudit(caller, name, ticketIdForAudit, ok, durationMs(), auditSummary);
+
             Json resp = Json::Object();
             resp.Set("jsonrpc", "2.0");
             resp.Set("id", id);

@@ -1064,6 +1064,22 @@ ByteBuffer& operator<<(ByteBuffer& b, LootItem const& li)
     return b;
 }
 
+// Solo/OWNER loot normally tells the client to skip the binding confirmation. The Ascension client
+// needs the normal ALLOW_LOOT slot type for Bind-on-Equip items so it shows LOOT_BIND and sends the
+// confirmed loot request; otherwise the BoE item stays unlootable.
+static uint8 ResolveLootSlotType(LootItem const& item, uint8 slotType)
+{
+    if (slotType == LOOT_SLOT_TYPE_OWNER)
+    {
+        if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(item.itemid))
+        {
+            if (proto->Bonding == BIND_WHEN_EQUIPPED)
+                return uint8(LOOT_SLOT_TYPE_ALLOW_LOOT);
+        }
+    }
+    return slotType;
+}
+
 ByteBuffer& operator<<(ByteBuffer& b, LootView const& lv)
 {
     if (lv.permission == NONE_PERMISSION)
@@ -1142,7 +1158,7 @@ ByteBuffer& operator<<(ByteBuffer& b, LootView const& lv)
                             continue;
 
                         b << uint8(i) << l.items[i];
-                        b << uint8(slot_type);
+                        b << ResolveLootSlotType(l.items[i], slot_type);
                         ++itemsShown;
                     }
                 }
@@ -1174,7 +1190,7 @@ ByteBuffer& operator<<(ByteBuffer& b, LootView const& lv)
                     if (!l.items[i].is_looted && !l.items[i].freeforall && l.items[i].conditions.empty() && l.items[i].AllowedForPlayer(lv.viewer, l.sourceWorldObjectGUID))
                     {
                         b << uint8(i) << l.items[i];
-                        b << uint8(slot_type);
+                        b << ResolveLootSlotType(l.items[i], slot_type);
                         ++itemsShown;
                     }
                 }
@@ -1234,7 +1250,7 @@ ByteBuffer& operator<<(ByteBuffer& b, LootView const& lv)
                                 b << uint8(LOOT_SLOT_TYPE_MASTER);
                                 break;
                             case RESTRICTED_PERMISSION:
-                                b << (item.is_blocked ? uint8(LOOT_SLOT_TYPE_LOCKED) : uint8(slotType));
+                                b << (item.is_blocked ? uint8(LOOT_SLOT_TYPE_LOCKED) : ResolveLootSlotType(item, slotType));
                                 break;
                             case GROUP_PERMISSION:
                             case ROUND_ROBIN_PERMISSION:
@@ -1244,14 +1260,14 @@ ByteBuffer& operator<<(ByteBuffer& b, LootView const& lv)
                                     b << uint8(LOOT_SLOT_TYPE_ROLL_ONGOING);
                                 break;
                             default:
-                                b << uint8(slotType);
+                                b << ResolveLootSlotType(item, slotType);
                                 break;
                         }
                     }
                     else if (!item.freeforall)
-                        b << uint8(partySlotType);
+                        b << ResolveLootSlotType(item, partySlotType);
                     else
-                        b << uint8(slotType);
+                        b << ResolveLootSlotType(item, slotType);
                 }
 
                 ++itemsShown;
@@ -1308,7 +1324,7 @@ ByteBuffer& operator<<(ByteBuffer& b, LootView const& lv)
                                 b << uint8(LOOT_SLOT_TYPE_ROLL_ONGOING);
                             break;
                         default:
-                            b << uint8(slotType);
+                            b << ResolveLootSlotType(item, slotType);
                             break;
                     }
                 }

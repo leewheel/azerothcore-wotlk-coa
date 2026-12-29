@@ -263,14 +263,24 @@ StagedMail MailDraft::AppendMailRows(CharacterDatabaseTransaction trans, ObjectG
     stmt->SetData(++index, uint8(checked));
     trans->Append(stmt);
 
+    //By leewheel 20261229 先把同一 item_guid 的过期 mail_items 引用从本事务中清掉：
+    //  机器人/拍卖/退信复用已易主或已回收的物品实体时，旧 mail_items 行可能残留，
+    //  直接 INSERT 会触发 1062 Duplicate entry '...' for key 'mail_items.PRIMARY' 并写 Errors.log。
+    //  一件物品只能属于一封有效邮件，删除旧引用后再插入新引用，保证事务原子且与新邮件一致。
     for (MailItemMap::const_iterator mailItemIter = m_items.begin(); mailItemIter != m_items.end(); ++mailItemIter)
     {
+        uint32 const itemGuid = mailItemIter->second->GetGUID().GetCounter();
+        stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_MAIL_ITEM);
+        stmt->SetData(0, itemGuid);
+        trans->Append(stmt);
+
         stmt = CharacterDatabase.GetPreparedStatement(CHAR_INS_MAIL_ITEM);
         stmt->SetData(0, mailId);
-        stmt->SetData(1, mailItemIter->second->GetGUID().GetCounter());
+        stmt->SetData(1, itemGuid);
         stmt->SetData(2, receiverGuidLow);
         trans->Append(stmt);
     }
+    //End By leewheel
 
     StagedMail const staged{ mailId, receiverGuidLow, sender, checked, deliver_time, expire_time };
     sScriptMgr->OnAfterMailDraftAppendRows(this, staged, trans);

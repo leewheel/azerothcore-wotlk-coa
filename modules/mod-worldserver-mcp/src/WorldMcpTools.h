@@ -16,6 +16,8 @@ namespace WorldMcp
         std::string tokenHeader;   // X-Mcp-Token 头
         std::string sessionHeader; // Mcp-Session-Id 头
         std::string userAgent;
+        std::string host;          // Host 头（防 DNS rebinding 校验）
+        std::string origin;        // Origin 头（防网页跨站调用校验）
         std::string body;
     };
 

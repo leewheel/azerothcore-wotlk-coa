@@ -244,18 +244,27 @@ void SmartScript::ProcessAction(SmartScriptHolder& e, Unit* unit, uint32 var0, u
 
             for (WorldObject* target : targets)
             {
-                if (IsCreature((target)) && !target->ToCreature()->IsPet()) // Prevented sending text to pets.
+                if (IsCreature(target) && !target->ToCreature()->IsPet())
                 {
-                    if (e.action.talk.useTalkTarget)
+                    // Player-owned guardians/totems/turrets are valid talk targets, never the speaker:
+                    // using them as talker picked a creature with no creature_text for the requested id.
+                    Creature* targetCreature = target->ToCreature();
+                    bool playerOwned = targetCreature->GetOwnerGUID().IsPlayer() || targetCreature->IsGuardian() || targetCreature->IsTotem();
+                    if (playerOwned)
                     {
                         talker = me;
-                        talkTarget = target->ToCreature();
+                        talkTarget = targetCreature;
+                    }
+                    else if (e.action.talk.useTalkTarget)
+                    {
+                        talker = me;
+                        talkTarget = targetCreature;
                     }
                     else
-                        talker = target->ToCreature();
+                        talker = targetCreature;
                     break;
                 }
-                else if (IsPlayer((target)))
+                else if (IsPlayer(target))
                 {
                     talker = me; // xinef: added
                     talkTarget = target->ToPlayer();

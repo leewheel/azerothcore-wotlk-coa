@@ -486,6 +486,21 @@ void Player::UpdateNextMailTimeAndUnreads()
     }
 }
 
+//By leewheel 2026年12月30日
+// 内置聊天频道名必须和中文客户端 ChatChannels.dbc 的 zhCN 槽保持一致：
+// 客户端按 zhCN 槽显示频道并按中文频道名上送发言，而账号 locale 多数是 0(enUS)，
+// 旧代码按会话 locale 生成英文频道名（Ascension/Trade 等），中文频道名在服务端频道表里
+// 找不到对应频道，公共频道发言会被静默丢弃。这里统一取 zhCN 槽，缺失时才退回会话 locale。
+static LocaleConstant GetChannelNameLocale(LocaleConstant fallbackLocale)
+{
+    if (ChatChannelsEntry const* probe = sChatChannelsStore.LookupEntry(1))
+        if (probe->pattern[LOCALE_zhCN] && probe->pattern[LOCALE_zhCN][0] != '\0')
+            return LOCALE_zhCN;
+
+    return fallbackLocale;
+}
+//End By leewheel
+
 void Player::UpdateLFGChannel()
 {
     if (!sWorld->getBoolConfig(CONFIG_RESTRICTED_LFG_CHANNEL))
@@ -496,7 +511,10 @@ void Player::UpdateLFGChannel()
         return;
 
     ChatChannelsEntry const* cce = sChatChannelsStore.LookupEntry(26); /*LookingForGroup*/
-    Channel* cLFG = cMgr->GetJoinChannel(cce->pattern[m_session->GetSessionDbcLocale()], cce->ChannelID);
+    //By leewheel 2026年12月30日
+    LocaleConstant const channelLocale = GetChannelNameLocale(m_session->GetSessionDbcLocale());
+    Channel* cLFG = cMgr->GetJoinChannel(cce->pattern[channelLocale], cce->ChannelID);
+    //End By leewheel
     if (!cLFG)
         return;
 
@@ -542,8 +560,11 @@ void Player::UpdateLocalChannels(uint32 newZone)
     if (!cMgr)
         return;
 
-    std::string current_zone_name =
-        current_zone->area_name[GetSession()->GetSessionDbcLocale()];
+    //By leewheel 2026年12月30日
+    // 中文频道名与中文客户端一致，区域名也要用同一 locale，避免频道名中英文混拼
+    LocaleConstant const channelLocale = GetChannelNameLocale(m_session->GetSessionDbcLocale());
+    std::string current_zone_name = current_zone->area_name[channelLocale];
+    //End By leewheel
 
     for (uint32 i = 0; i < sChatChannelsStore.GetNumRows(); ++i)
     {
@@ -578,12 +599,12 @@ void Player::UpdateLocalChannels(uint32 newZone)
                     std::string currentNameExt;
 
                     if (channel->flags & CHANNEL_DBC_FLAG_CITY_ONLY)
-                        currentNameExt = sObjectMgr->GetAcoreStringForDBCLocale(LANG_CHANNEL_CITY);
+                        currentNameExt = sObjectMgr->GetAcoreString(LANG_CHANNEL_CITY, channelLocale);
                     else
                         currentNameExt = current_zone_name;
 
                     snprintf(new_channel_name_buf, 100,
-                             channel->pattern[m_session->GetSessionDbcLocale()],
+                             channel->pattern[channelLocale],
                              currentNameExt.c_str());
 
                     joinChannel = cMgr->GetJoinChannel(new_channel_name_buf,
@@ -602,7 +623,7 @@ void Player::UpdateLocalChannels(uint32 newZone)
                 }
                 else
                     joinChannel = cMgr->GetJoinChannel(
-                        channel->pattern[m_session->GetSessionDbcLocale()],
+                        channel->pattern[channelLocale],
                         channel->ChannelID);
             }
             else

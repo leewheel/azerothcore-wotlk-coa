@@ -863,7 +863,14 @@ void World::SetInitialWorldSettings()
     LOG_INFO("server.loading", " ");
     CharacterDatabase.Execute("DELETE mi FROM mail_items mi LEFT JOIN item_instance ii ON mi.item_guid = ii.guid WHERE ii.guid IS NULL");
     CharacterDatabase.Execute("DELETE mi FROM mail_items mi LEFT JOIN mail m ON mi.mail_id = m.id WHERE m.id IS NULL");
+    //By leewheel 20261229 清理「物品已易主但 mail_items 仍残留」的脏行：
+    //  mail.checked=4 是 MAIL_CHECK_MASK_COPIED（正文制成物品/正常邮件标记），不能当作已删除邮件；
+    //  真正判据是 item_instance.owner_guid <> mail_items.receiver：正常邮件附件的属主必然等于收件人，
+    //  若已易主则该链接必为过期残留，新邮件复用同一 item_guid 会触发 1062 Duplicate entry 并写 Errors.log。
+    CharacterDatabase.Execute("DELETE mi FROM mail_items mi INNER JOIN item_instance ii ON mi.item_guid = ii.guid "
+                              "WHERE ii.owner_guid <> mi.receiver");
     CharacterDatabase.Execute("UPDATE mail m LEFT JOIN mail_items mi ON m.id = mi.mail_id SET m.has_items=0 WHERE m.has_items<>0 AND mi.mail_id IS NULL");
+    //End By leewheel
 
     ///- Handle outdated emails (delete/return)
     LOG_INFO("server.loading", "Returning Old Mails...");
