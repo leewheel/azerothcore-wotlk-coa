@@ -7300,13 +7300,15 @@ private:
       row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_FIELD)] = 0;
       row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_RECOVERY_TIME_FIELD)] = 0;
     }
-    if (info->Id == 520292 || info->Id == 520857 ||
+    if (info->Id == 520292 || info->Id == 520857 || info->Id == 680337 ||
         (info->SpellFamilyName == 27 && info->Id >= 806437 && info->Id <= 806443))
     {
       row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_FIELD)] = info->GetCategory();
       row.Values[SPELL_WIRE_SLOT(SPELL_RECOVERY_TIME_FIELD)] = info->RecoveryTime;
       row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_RECOVERY_TIME_FIELD)] = info->CategoryRecoveryTime;
     }
+    if (IsAscensionReaperDeathwind(info) && info->DurationEntry)
+      row.Values[SPELL_WIRE_SLOT(SPELL_DURATION_INDEX_FIELD)] = info->DurationEntry->ID;
     if (info->Id == AscensionPyromancer::ConjureCampfire && info->DurationEntry)
     {
       row.Values[SPELL_WIRE_SLOT(SPELL_DURATION_INDEX_FIELD)] = info->DurationEntry->ID;
@@ -9988,6 +9990,8 @@ private:
 
         if (IsEquipmentAppearance(appearance->second))
             sScriptMgr->OnPlayerCoAProgress(player, CoAProgressEvent::AppearanceCollected, appearanceId);
+        else if (_petCategories.contains(appearance->second.PrimaryCategory))
+            sScriptMgr->OnPlayerCoAProgress(player, CoAProgressEvent::PetAppearanceCollected, appearanceId);
 
         if (!state.CollectedAppearances.insert(appearanceId).second)
             return;
