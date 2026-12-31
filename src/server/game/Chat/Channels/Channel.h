@@ -20,9 +20,12 @@
 
 #include "WorldPacket.h"
 #include "WorldSession.h"
+#include "DBCEnums.h"
 #include <string>
 
 class Player;
+struct ChatChannelsEntry;
+struct AreaTableEntry;
 
 #define CHANNEL_BAN_DURATION            DAY*60
 
@@ -334,4 +337,15 @@ private:
     BannedContainer bannedStore;
     PlayersWatchingContainer playersWatchingStore;
 };
+
+//By leewheel 20261231
+// 内置公共频道名统一口径（核心与机器人模块共用一份）：
+// 中文客户端按 ChatChannels.dbc 的 zhCN 槽显示频道名，公共频道必须让真人与机器人落进同一个 Channel 对象，
+// 否则 Channel::Say 只广播给本对象成员，玩家在公共频道一条机器人的话也收不到。
+// 因此：语言固定 zhCN（缺失时退回 enUS 模板，再缺则用 CoA 客户端 zhCN 槽的内置模板兜底），
+// 区域/城市名与模板同语言，彻底与玩家机器上服务端 DBC 的新旧无关。
+AC_GAME_API LocaleConstant CoaChatChannelLocale();
+AC_GAME_API char const* CoaChatChannelPattern(ChatChannelsEntry const* channel);
+AC_GAME_API std::string CoaChatPlaceName(AreaTableEntry const* area);
+//End By leewheel
 #endif

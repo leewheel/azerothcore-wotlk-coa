@@ -487,19 +487,11 @@ void Player::UpdateNextMailTimeAndUnreads()
     }
 }
 
-//By leewheel 2026年12月30日
-// 内置聊天频道名必须和中文客户端 ChatChannels.dbc 的 zhCN 槽保持一致：
-// 客户端按 zhCN 槽显示频道并按中文频道名上送发言，而账号 locale 多数是 0(enUS)，
-// 旧代码按会话 locale 生成英文频道名（Ascension/Trade 等），中文频道名在服务端频道表里
-// 找不到对应频道，公共频道发言会被静默丢弃。这里统一取 zhCN 槽，缺失时才退回会话 locale。
-static LocaleConstant GetChannelNameLocale(LocaleConstant fallbackLocale)
-{
-    if (ChatChannelsEntry const* probe = sChatChannelsStore.LookupEntry(1))
-        if (probe->pattern[LOCALE_zhCN] && probe->pattern[LOCALE_zhCN][0] != '\0')
-            return LOCALE_zhCN;
-
-    return fallbackLocale;
-}
+//By leewheel 2026年12月31日
+// 内置频道名语言/模板统一走 Channel.h 的 CoaChatChannelLocale / CoaChatChannelPattern：
+// 旧代码只探测第 1 行 zhCN 槽，玩家服务端 DBC 是旧版（第 1 行 zhCN 空、或整列 zhCN 空）时会退回会话 locale(enUS)，
+// 玩家进英文名频道而机器人说进中文名频道，同一个公共频道被拆成两个对象，玩家听不到机器人发言。
+// （原 2026-12-30 的 GetChannelNameLocale 已并入该统一口径）
 //End By leewheel
 
 void Player::UpdateLFGChannel()
@@ -513,8 +505,7 @@ void Player::UpdateLFGChannel()
 
     ChatChannelsEntry const* cce = sChatChannelsStore.LookupEntry(26); /*LookingForGroup*/
     //By leewheel 2026年12月30日
-    LocaleConstant const channelLocale = GetChannelNameLocale(m_session->GetSessionDbcLocale());
-    Channel* cLFG = cMgr->GetJoinChannel(cce->pattern[channelLocale], cce->ChannelID);
+    Channel* cLFG = cMgr->GetJoinChannel(CoaChatChannelPattern(cce), cce->ChannelID);
     //End By leewheel
     if (!cLFG)
         return;
@@ -563,25 +554,31 @@ void Player::UpdateLocalChannels(uint32 newZone)
 
     //By leewheel 2026年12月30日
     // 中文频道名与中文客户端一致，区域名也要用同一 locale，避免频道名中英文混拼
-    LocaleConstant const channelLocale = GetChannelNameLocale(m_session->GetSessionDbcLocale());
-    std::string current_zone_name = current_zone->area_name[channelLocale];
+    //By leewheel 2026年12月31日 频道名改走统一口径 CoaChatChannelPattern（旧 DBC 缺中文槽时自动兜底）
+    LocaleConstant const channelLocale = CoaChatChannelLocale();
+    std::string current_zone_name = CoaChatPlaceName(current_zone);
     //End By leewheel
 
-    for (uint32 i = 0; i < sChatChannelsStore.GetNumRows(); ++i)
+    //By leewheel 2026年12月31日
+    // CoA 的 ChatChannels.dbc 只有 7 行（ID 1/2/3/4/5/25/26），旧循环按行下标 0..GetNumRows()-1 查
+    // 并拿行下标直接和 ChannelID 比，结果 ID 25 公会招募、ID 26 寻求组队永远被跳过，已加入的频道也会被误判。
+    // 改为按 ID 0..32 遍历并统一用 channel->ChannelID 比对。
+    for (uint32 i = 0; i < 33; ++i)
     {
         if (ChatChannelsEntry const* channel =
                 sChatChannelsStore.LookupEntry(i))
         {
             Channel* usedChannel = nullptr;
 
-            for (Channel* channel : m_channels)
+            for (Channel* owned : m_channels)
             {
-                if (channel && channel->GetChannelId() == i)
+                if (owned && owned->GetChannelId() == channel->ChannelID)
                 {
-                    usedChannel = channel;
+                    usedChannel = owned;
                     break;
                 }
             }
+            //End By leewheel
 
             Channel* removeChannel = nullptr;
             Channel* joinChannel   = nullptr;
@@ -604,9 +601,14 @@ void Player::UpdateLocalChannels(uint32 newZone)
                     else
                         currentNameExt = current_zone_name;
 
+                    if (currentNameExt.empty())
+                        currentNameExt = CoaChatPlaceName(current_zone);
+
+                    //By leewheel 2026年12月31日 模板走统一口径（含旧 DBC 内置兜底），不再直接取 pattern[locale]
                     snprintf(new_channel_name_buf, 100,
-                             channel->pattern[channelLocale],
+                             CoaChatChannelPattern(channel),
                              currentNameExt.c_str());
+                    //End By leewheel
 
                     joinChannel = cMgr->GetJoinChannel(new_channel_name_buf,
                                                        channel->ChannelID);
@@ -624,7 +626,7 @@ void Player::UpdateLocalChannels(uint32 newZone)
                 }
                 else
                     joinChannel = cMgr->GetJoinChannel(
-                        channel->pattern[channelLocale],
+                        CoaChatChannelPattern(channel),
                         channel->ChannelID);
             }
             else

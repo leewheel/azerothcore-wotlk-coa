@@ -28,6 +28,70 @@
 #include "SocialMgr.h"
 #include "World.h"
 
+//By leewheel 20261231
+// 内置公共频道名的统一口径（核心与机器人模块共用）：
+// 1) 玩家机器上的服务端 ClientData/dbc/ChatChannels.dbc 版本不一（更新包只发客户端 MPQ 里的 DBC），
+//    旧 DBC 的 zhCN 槽可能整列缺失（连第 1 行 Ascension 的英文槽都是空的）。旧代码用「第 1 行 zhCN 是否非空」
+//    来判定语言，旧 DBC 上判成 enUS → 玩家进的是 Ascension/Trade/Zone - Stormwind City/LookingForGroup，
+//    而机器人侧 BroadcastHelper::GetLocale 按 AreaTable 判定走 zhCN → 说进 飞升/交易/区域 - 暴风城/寻求组队，
+//    同一个公共频道变成两个 Channel 对象，Channel::Say 只发给本对象成员，玩家从此听不到机器人说话。
+// 2) 这里固定 zhCN（中文客户端 zhCN 槽的名字才是玩家看到的名字），该行 zhCN 槽空时退回该行 enUS 模板，
+//    再空则用 CoA 客户端 zhCN 槽的内置模板兜底，保证任何 DBC 版本都能建出同一个非空频道名。
+LocaleConstant CoaChatChannelLocale()
+{
+    // zhCN 槽是否可用：拿三行关键频道探测（1 飞升 / 3 区域 / 4 交易），任一有中文即认定中文槽可用
+    for (uint32 id : { uint32(1), uint32(3), uint32(4) })
+        if (ChatChannelsEntry const* probe = sChatChannelsStore.LookupEntry(id))
+            if (probe->pattern[LOCALE_zhCN] && *probe->pattern[LOCALE_zhCN])
+                return LOCALE_zhCN;
+
+    // ChatChannels 整列没中文槽，但地图名有中文时仍按中文口径（内置模板兜底会把频道名补成中文）
+    if (AreaTableEntry const* area = sAreaTableStore.LookupEntry(1))
+        if (area->area_name[LOCALE_zhCN] && *area->area_name[LOCALE_zhCN])
+            return LOCALE_zhCN;
+
+    return LOCALE_enUS;
+}
+
+char const* CoaChatChannelPattern(ChatChannelsEntry const* channel)
+{
+    if (!channel)
+        return "";
+
+    LocaleConstant const locale = CoaChatChannelLocale();
+    if (channel->pattern[locale] && *channel->pattern[locale])
+        return channel->pattern[locale];
+
+    if (channel->pattern[LOCALE_enUS] && *channel->pattern[LOCALE_enUS])
+        return channel->pattern[LOCALE_enUS];
+
+    // 残缺/旧版 DBC 兜底：按 CoA 客户端 ChatChannels.dbc zhCN 槽的内置模板（与中文客户端一致）
+    switch (channel->ChannelID)
+    {
+        case 1:  return "飞升";
+        case 2:  return "新手";
+        case 3:  return "区域 - %s";
+        case 4:  return "交易";
+        case 5:  return "世界防务";
+        case 25: return "公会招募";
+        case 26: return "寻求组队";
+        default: return "";
+    }
+}
+
+std::string CoaChatPlaceName(AreaTableEntry const* area)
+{
+    if (!area)
+        return "";
+
+    LocaleConstant const locale = CoaChatChannelLocale();
+    std::string name = area->area_name[locale];
+    if (name.empty())
+        name = area->area_name[LOCALE_enUS];
+    return name;
+}
+//End By leewheel
+
 Channel::Channel(std::string const& name, uint32 channelId, uint32 channelDBId, TeamId teamId, bool announce, bool ownership):
     _announce(announce),
     _ownership(ownership),

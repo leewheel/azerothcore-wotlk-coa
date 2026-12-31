@@ -24,14 +24,8 @@
 
 //By leewheel 2026年12月30日
 // 内置聊天频道名统一按 ChatChannels.dbc 的 zhCN 槽生成，和中文客户端保持完全一致
-static LocaleConstant GetChannelNameLocale(LocaleConstant fallbackLocale)
-{
-    if (ChatChannelsEntry const* probe = sChatChannelsStore.LookupEntry(1))
-        if (probe->pattern[LOCALE_zhCN] && probe->pattern[LOCALE_zhCN][0] != '\0')
-            return LOCALE_zhCN;
-
-    return fallbackLocale;
-}
+//By leewheel 2026年12月31日 改为统一调用 Channel.h 的 CoaChatChannelLocale/CoaChatChannelPattern
+//（旧 DBC 缺 zhCN 槽也能建出与机器人同一个中文频道名，避免玩家与机器人分裂到两个频道对象）
 //End By leewheel
 
 void WorldSession::HandleJoinChannel(WorldPacket& recvPacket)
@@ -56,14 +50,17 @@ void WorldSession::HandleJoinChannel(WorldPacket& recvPacket)
         //By leewheel 2026年12月30日
         // 内置频道名不再直接信任客户端上送值：统一按服务端 zhCN 频道名重建（与 Player::UpdateLocalChannels 一致），
         // 避免账号 locale 与客户端语言不一致时同一频道出现中英文两套名字，导致发言匹配不到频道被丢弃。
+        //By leewheel 2026年12月31日 语言/模板走统一口径 CoaChatChannelPattern，区域名缺失时回退
         {
-            LocaleConstant const locale = GetChannelNameLocale(GetSessionDbcLocale());
-            std::string const& zoneName = zone->area_name[locale];
-            std::string const cityName = sObjectMgr->GetAcoreString(LANG_CHANNEL_CITY, locale);
+            LocaleConstant const locale = CoaChatChannelLocale();
+            std::string const zoneName = CoaChatPlaceName(zone);
+            std::string cityName = sObjectMgr->GetAcoreString(LANG_CHANNEL_CITY, locale);
+            if (cityName.empty() && (channel->flags & CHANNEL_DBC_FLAG_CITY_ONLY))
+                cityName = CoaChatPlaceName(sAreaTableStore.LookupEntry(3459));
             char const* nameExt = (channel->flags & CHANNEL_DBC_FLAG_CITY_ONLY) ? cityName.c_str() : zoneName.c_str();
 
             std::array<char, 128> buffer{};
-            if (char const* pattern = channel->pattern[locale])
+            if (char const* pattern = CoaChatChannelPattern(channel))
             {
                 std::snprintf(buffer.data(), buffer.size(), pattern, nameExt);
                 channelName = buffer.data();
