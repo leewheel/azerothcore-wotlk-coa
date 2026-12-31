@@ -8035,6 +8035,12 @@ inline void CheckGOLinkedTrapId(GameObjectTemplate const* goInfo, uint32 dataN, 
 
 inline void CheckGOSpellId(GameObjectTemplate const* goInfo, uint32 dataN, uint32 N)
 {
+    //By leewheel 20270101 data0=0 表示该 GO 不内置施法（纯脚本交互，如 AzzarFaire 彩虹旗 2300597），
+    // 属合法语义直接放行，避免 Spell (Entry 0) not exist 误报刷 Errors.log
+    if (dataN == 0)
+        return;
+    //End By leewheel
+
     if (sSpellMgr->GetSpellInfo(dataN))
         return;
 
