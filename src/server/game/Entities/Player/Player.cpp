@@ -8708,6 +8708,11 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
     Loot* loot = 0;
     PermissionTypes permission = ALL_PERMISSION;
 
+    //By leewheel 2026年12月31日 拾取诊断暂存：尸体归属与归属队伍，权限通过却回空包时留证
+    std::string lootDiagRecipient = "-";
+    uint32 lootDiagRecipientGroup = 0;
+    //End By leewheel
+
     LOG_DEBUG("loot", "Player::SendLoot");
 
     // remove FD and invisibility at all loots
@@ -8933,6 +8938,11 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
         // must be in range and creature must be alive for pickpocket and must be dead for another loot
         if (!creature || creature->IsAlive() != (loot_type == LOOT_PICKPOCKETING) || !IsWithinLootDistance(creature))
         {
+            //By leewheel 2026年12月31日 拾取诊断：以前这里只回释放包不回文字，客户端表现为“蹲下没反应”
+            LOG_INFO("coa", "[拾取诊断] 拾取前置校验失败：玩家 {} 目标 {} 存在={} 存活={} 距离={:.2f} 在拾取距离内={} 拾取类型={}",
+                GetName(), guid.ToString(), creature != nullptr, creature && creature->IsAlive(),
+                creature ? GetDistance(creature) : -1.0f, creature && IsWithinLootDistance(creature), uint32(loot_type));
+            //End By leewheel
             SendLootRelease(guid);
             return;
         }
@@ -8982,6 +8992,12 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
             // Xinef: Exploit fix
             if (!creature->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE))
             {
+                //By leewheel 2026年12月31日 拾取诊断
+                LOG_INFO("coa", "[拾取诊断] 尸体无拾取标记：玩家 {} 目标 {} 动态标记={} 归属GUID={} 归属在线={} 未拾取数={}",
+                    GetName(), creature->GetName(), creature->GetUInt32Value(UNIT_DYNAMIC_FLAGS),
+                    creature->GetLootRecipientGUID().ToString(), creature->GetLootRecipient() != nullptr,
+                    loot->unlootedCount);
+                //End By leewheel
                 SendLootError(guid, LOOT_ERROR_DIDNT_KILL);
                 return;
             }
@@ -8989,8 +9005,23 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
             // the player whose group may loot the corpse
             Player* recipient = creature->GetLootRecipient();
             Group* recipientGroup = creature->GetLootRecipientGroup();
+            //By leewheel 2026年12月31日 拾取诊断暂存
+            lootDiagRecipient = recipient ? recipient->GetName() : "-";
+            lootDiagRecipientGroup = creature->GetLootRecipientGroupGUID();
+            //End By leewheel
             if (!recipient && !recipientGroup)
+            {
+                //By leewheel 2026年12月31日 归属人已离线且没有队伍时以前直接静默 return，
+                // 客户端收不到回包、尸体上的冒光也清不掉；现在留诊断、清冒光并回明确错误
+                LOG_INFO("coa", "[拾取诊断] 归属人离线且无队伍：玩家 {} 目标 {} 归属GUID={} 归属队伍={} 动态标记={} 未拾取数={}",
+                    GetName(), creature->GetName(), creature->GetLootRecipientGUID().ToString(),
+                    creature->GetLootRecipientGroupGUID(), creature->GetUInt32Value(UNIT_DYNAMIC_FLAGS),
+                    loot->unlootedCount);
+                creature->ForceValuesUpdateAtIndex(UNIT_DYNAMIC_FLAGS);
+                SendLootError(guid, LOOT_ERROR_DIDNT_KILL);
                 return;
+                //End By leewheel
+            }
 
             if (loot->loot_type == LOOT_NONE)
             {
@@ -9094,6 +9125,10 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
 
     if (!sScriptMgr->OnAllowedToLootContainerCheck(this, guid))
     {
+        //By leewheel 2026年12月31日 拾取诊断：脚本钩子拒绝（例如挑战的限制拾取规则）
+        LOG_INFO("coa", "[拾取诊断] 脚本钩子拒绝拾取：玩家 {} 目标 {} 归属 {} 归属队伍 {}",
+            GetName(), guid.ToString(), lootDiagRecipient, lootDiagRecipientGroup);
+        //End By leewheel
         SendLootError(guid, LOOT_ERROR_DIDNT_KILL);
         return;
     }
@@ -9156,6 +9191,14 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
             return;
         }
 
+        //By leewheel 2026年12月31日 拾取诊断：权限通过但回包没有任何物品和金币时留证
+        // （客户端拿到空列表不开窗，角色会一直停在蹲下的拾取动作上）
+        if (data.size() >= 14 && !data.read<uint32>(9) && !data.read<uint8>(13))
+            LOG_INFO("coa", "[拾取诊断] 拾取回包为空：玩家 {} 目标 {} 权限 {} 归属 {} 归属队伍 {} 拾取类型 {} 物品槽 {} 任务槽 {}",
+                GetName(), guid.ToString(), uint32(permission), lootDiagRecipient, lootDiagRecipientGroup,
+                uint32(loot_type), loot ? loot->items.size() : 0, loot ? loot->quest_items.size() : 0);
+        //End By leewheel
+
         SendDirectMessage(&data);
 
         // add 'this' player as one of the players that are looting 'loot'
@@ -9165,7 +9208,14 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
             SetUnitFlag(UNIT_FLAG_LOOTING);
     }
     else
+    {
+        //By leewheel 2026年12月31日 拾取诊断：权限为 NONE（非归属者/非本队/被别人先踩点）
+        LOG_INFO("coa", "[拾取诊断] 权限不足：玩家 {} 目标 {} 权限 NONE 归属 {} 归属队伍 {} 自身队伍 {} 拾取类型 {}",
+            GetName(), guid.ToString(), lootDiagRecipient, lootDiagRecipientGroup,
+            GetGroup() ? GetGroup()->GetGUID().ToString() : "-", uint32(loot_type));
+        //End By leewheel
         SendLootError(guid, LOOT_ERROR_DIDNT_KILL);
+    }
 }
 
 void Player::SendLootError(ObjectGuid guid, LootError error)

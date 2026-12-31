@@ -306,7 +306,15 @@ void WorldSession::HandleLootOpcode(WorldPacket& recvData)
 
     // Check possible cheat
     if (!player->IsAlive() || !guid.IsCreatureOrVehicle())
+    {
+        //By leewheel 2026年12月31日 以前这里静默 return，客户端收不到任何回包会一直卡在蹲下拾取的动作；
+        // 现在留诊断日志并回一个拾取释放包，让客户端立刻收尾
+        LOG_INFO("coa", "[拾取诊断] 拒绝 CMSG_LOOT：玩家 {} 存活={} 目标 {} 是生物或载具={}",
+            player->GetName(), player->IsAlive(), guid.ToString(), guid.IsCreatureOrVehicle());
+        player->SendLootRelease(guid);
         return;
+        //End By leewheel
+    }
 
     if (player->HasPlayerFlag(PLAYER_FLAGS_NO_PLAY_TIME))
     {

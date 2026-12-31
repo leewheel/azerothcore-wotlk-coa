@@ -6620,24 +6620,6 @@ void ObjectMgr::LoadSpellScriptNames()
         ++count;
     } while (result->NextRow());
 
-    for (auto const& [source, twin] : sSpellMgr->GetSpellTwins())
-    {
-        if (_spellScriptsStore.contains(twin))
-            continue;
-        SpellInfo const* twinInfo = sSpellMgr->GetSpellInfo(twin);
-        if (!twinInfo)
-            continue;
-        std::vector<uint32> scriptIds;
-        auto const [begin, end] = _spellScriptsStore.equal_range(source);
-        for (auto itr = begin; itr != end; ++itr)
-        {
-            if (IsSpellScriptValidForSpellInfo(itr->second, twinInfo))
-                scriptIds.push_back(itr->second);
-        }
-        for (uint32 scriptId : scriptIds)
-            _spellScriptsStore.emplace(twin, scriptId);
-    }
-
     LOG_INFO("server.loading", ">> Loaded {} spell script names in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
     LOG_INFO("server.loading", " ");
 }
@@ -6645,6 +6627,61 @@ void ObjectMgr::LoadSpellScriptNames()
 void ObjectMgr::ValidateSpellScripts()
 {
     uint32 oldMSTime = getMSTime();
+
+    //By leewheel 2026年12月31日
+    // WCR（Warcraft Reborn）双胞胎法术继承源法术的脚本绑定。这段逻辑必须放在 sScriptMgr->LoadDatabase() 之后执行：
+    // SpellScriptLoader 属于数据库绑定脚本（PromotedAfterDbLoad），要等 LoadDatabase() 里的 AddALScripts() 才拿到
+    // 脚本 ID 并进入 ScriptPointerList；若在 LoadSpellScriptNames() 里提前执行，
+    // IsSpellScriptValidForSpellInfo() 里的 GetScriptById() 恒为 nullptr，所有 twin 继承都会被误判为无效而丢失
+    // （表现为 1120271 圣光审判只剩光效、没有伤害与 debuff）。
+    int32 configuredSpellsScriptsLevel = LOG_LEVEL_ERROR;
+    {
+        std::string rawLevel = sConfigMgr->GetOption<std::string>("Logger.spells.scripts", "");
+        if (!rawLevel.empty())
+            configuredSpellsScriptsLevel = atoi(rawLevel.c_str());
+    }
+    // 本轮继承了绑定的双胞胎法术，下面校验它们时临时静音 spells.scripts 日志（原因见循环内注释）
+    std::set<uint32> inheritedTwinSpells;
+    {
+        uint32 inheritStart = getMSTime();
+        uint32 inherited = 0;
+
+        // 预校验只是试探 twin 是否匹配，不匹配就丢弃该绑定，不需要也不应该把 _Validate() 的报错写进 Errors.log；
+        // 预校验期间临时关闭 spells.scripts 日志，结束后按配置值恢复。
+        bool silenced = sLog->SetLogLevel("spells.scripts", LOG_LEVEL_DISABLED);
+
+        for (auto const& [source, twin] : sSpellMgr->GetSpellTwins())
+        {
+            if (_spellScriptsStore.contains(twin))
+                continue;
+            SpellInfo const* twinInfo = sSpellMgr->GetSpellInfo(twin);
+            if (!twinInfo)
+                continue;
+            std::vector<uint32> scriptIds;
+            auto const [begin, end] = _spellScriptsStore.equal_range(source);
+            for (auto itr = begin; itr != end; ++itr)
+            {
+                if (IsSpellScriptValidForSpellInfo(itr->second, twinInfo))
+                    scriptIds.push_back(itr->second);
+            }
+            bool added = false;
+            for (uint32 scriptId : scriptIds)
+            {
+                _spellScriptsStore.emplace(twin, scriptId);
+                ++inherited;
+                added = true;
+            }
+            if (added)
+                inheritedTwinSpells.insert(twin);
+        }
+
+        if (silenced)
+            sLog->SetLogLevel("spells.scripts", configuredSpellsScriptsLevel);
+
+        LOG_INFO("server.loading", ">> Inherited {} spell script bindings for {} spell twins in {} ms",
+            inherited, sSpellMgr->GetSpellTwins().size(), GetMSTimeDiffToNow(inheritStart));
+    }
+    //End By leewheel
 
     if (_spellScriptsStore.empty())
     {
@@ -6658,9 +6695,20 @@ void ObjectMgr::ValidateSpellScripts()
     for (SpellScriptsContainer::iterator itr = _spellScriptsStore.begin(); itr != _spellScriptsStore.end();)
     {
         SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(itr->first);
+        //By leewheel 2026年12月31日 记下当前校验的法术 ID（itr 马上要前移）
+        uint32 const validatedSpellId = itr->first;
+        //End By leewheel
         std::vector<std::pair<SpellScriptLoader*, SpellScriptsContainer::iterator> > SpellScriptLoaders;
         sScriptMgr->CreateSpellScriptLoaders(itr->first, SpellScriptLoaders);
         itr = _spellScriptsStore.upper_bound(itr->first);
+
+        //By leewheel 2026年12月31日
+        // 从源法术继承绑定的双胞胎法术：预校验已按脚本 Validate() 结果筛过；若个别 hook 与 twin 的 DBC 效果槽不吻合，
+        // _Validate() 会打 ERROR 但不影响该脚本其余可用 hook 继续绑定，属于双胞胎 DBC 布局差异的已知噪声
+        // （12-25 提交本意即不让这类报错进 Errors.log），校验该法术期间临时静音 spells.scripts 日志。
+        bool mutedInherited = inheritedTwinSpells.contains(validatedSpellId)
+            && sLog->SetLogLevel("spells.scripts", LOG_LEVEL_DISABLED);
+        //End By leewheel
 
         for (std::vector<std::pair<SpellScriptLoader*, SpellScriptsContainer::iterator> >::iterator sitr = SpellScriptLoaders.begin(); sitr != SpellScriptLoaders.end(); ++sitr)
         {
@@ -6693,6 +6741,8 @@ void ObjectMgr::ValidateSpellScripts()
                 _spellScriptsStore.erase(sitr->second);
             }
         }
+        if (mutedInherited)
+            sLog->SetLogLevel("spells.scripts", configuredSpellsScriptsLevel);
         ++count;
     }
 
