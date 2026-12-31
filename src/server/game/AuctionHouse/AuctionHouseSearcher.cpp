@@ -387,7 +387,13 @@ void AuctionHouseSearcher::AddAuction(AuctionEntry const* auctionEntry)
 {
     Item* item = sAuctionMgr->GetAItem(auctionEntry->item_guid);
     if (!item)
+    {
+        //By leewheel 20261230 拍卖物品实例缺失时记录中文诊断日志，避免玩家看到无法购买的幽灵拍卖
+        LOG_INFO("auctionHouse", "拍卖行：拍卖 #{} 的物品实例 {} 缺失，已跳过搜索索引。",
+            auctionEntry->Id, auctionEntry->item_guid.ToString());
+        //End By leewheel
         return;
+    }
 
     // SearchableAuctionEntry is a shared_ptr as it will be shared among all the worker threads and needs to be self-managed
     std::shared_ptr<SearchableAuctionEntry> searchableAuctionEntry = std::make_shared<SearchableAuctionEntry>();

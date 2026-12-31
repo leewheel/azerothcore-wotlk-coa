@@ -2301,10 +2301,14 @@ namespace lfg
         {
             error = LFG_TELEPORTERROR_PLAYER_DEAD;
         }
-        else if (player->IsFalling() || player->HasUnitState(UNIT_STATE_JUMPING))
+        //By leewheel 20261231 改用客户端上报的下落移动标志判定“跳跃/摔落中”，
+        // 旧实现用 Player::IsFalling()（比较当前 Z 与 m_lastFallZ）在原地/走下坡/读图后易恒为真，
+        // 导致排队进本点传送永远提示“你不能在跳跃或者摔落时那么做”。
+        else if (player->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_FALLING | MOVEMENTFLAG_FALLING_FAR) || player->HasUnitState(UNIT_STATE_JUMPING))
         {
             error = LFG_TELEPORTERROR_FALLING;
         }
+        //End By leewheel
         else if (player->IsMirrorTimerActive(FATIGUE_TIMER))
         {
             error = LFG_TELEPORTERROR_FATIGUE;

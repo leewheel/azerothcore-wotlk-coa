@@ -440,10 +440,20 @@ void WorldSession::HandleAuctionPlaceBid(WorldPacket& recvData)
     recvData >> auctionId >> price;
 
     if (!auctionId || !price)
+    {
+        //By leewheel 20261230 拍卖竞价/买断参数无效时记录中文诊断日志，避免静默丢弃导致玩家只看到无法购买
+        LOG_INFO("entities.player.auctionhouse", "拍卖行：玩家 [{}]（账号 {}）提交无效竞价参数（拍卖 {}，价格 {} 铜），已拒绝。",
+            GetPlayer()->GetName(), GetAccountId(), auctionId, price);
+        //End By leewheel
         return;                                             //check for cheaters
+    }
 
     if (sWorld->getBoolConfig(CONFIG_TRIAL_RESTRICTION_AUCTION) && IsTrialAccount())
     {
+        //By leewheel 20261230 试用账号限制拍卖时补中文诊断日志
+        LOG_INFO("entities.player.auctionhouse", "拍卖行：试用账号 {} 的玩家 [{}] 尝试竞价/买断拍卖 #{}，已按配置拒绝。",
+            GetAccountId(), GetPlayer()->GetName(), auctionId);
+        //End By leewheel
         SendAuctionCommandResult(0, AUCTION_PLACE_BID, ERR_AUCTION_RESTRICTED_ACCOUNT);
         return;
     }
@@ -452,6 +462,10 @@ void WorldSession::HandleAuctionPlaceBid(WorldPacket& recvData)
     if (!creature)
     {
         LOG_DEBUG("network", "WORLD: HandleAuctionPlaceBid - Unit ({}) not found or you can't interact with him.", auctioneer.ToString());
+        //By leewheel 20261230 拍卖师交互失效时补中文诊断日志
+        LOG_INFO("entities.player.auctionhouse", "拍卖行：玩家 [{}]（账号 {}）竞价/买断拍卖 #{} 时无法与拍卖师 {} 交互，已拒绝。",
+            GetPlayer()->GetName(), GetAccountId(), auctionId, auctioneer.ToString());
+        //End By leewheel
         return;
     }
 
@@ -466,6 +480,10 @@ void WorldSession::HandleAuctionPlaceBid(WorldPacket& recvData)
 
     if (!sScriptMgr->OnPlayerCanPlaceAuctionBid(player, auction))
     {
+        //By leewheel 20261230 挑战规则拦截拍卖购买时补中文诊断日志
+        LOG_INFO("entities.player.auctionhouse", "拍卖行：玩家 [{}]（账号 {}）被挑战规则限制，无法竞价/买断拍卖 #{}。",
+            player->GetName(), GetAccountId(), auction ? auction->Id : 0);
+        //End By leewheel
         SendAuctionCommandResult(0, AUCTION_PLACE_BID, ERR_AUCTION_RESTRICTED_ACCOUNT);
         return;
     }
@@ -493,24 +511,45 @@ void WorldSession::HandleAuctionPlaceBid(WorldPacket& recvData)
         return;
     }
 
+    //By leewheel 20261230 买断路径不受历史起价异常影响；拒绝分支返回明确错误码并记中文日志
+    bool const isBuyout = auction->buyout > 0 && price >= auction->buyout;
     // cheating
-    if (price <= auction->bid || price < auction->startbid)
+    if (price <= auction->bid || (!isBuyout && price < auction->startbid))
+    {
+        LOG_INFO("entities.player.auctionhouse",
+            "拍卖行：玩家 [{}]（账号 {}）对拍卖 #{} 出价 {} 铜被拒绝（当前竞价 {} 铜，起价 {} 铜，买断价 {} 铜）。",
+            player->GetName(), GetAccountId(), auction->Id, price, auction->bid, auction->startbid, auction->buyout);
+        SendAuctionCommandResult(auction->Id, AUCTION_PLACE_BID,
+            price <= auction->bid ? ERR_AUCTION_HIGHER_BID : ERR_AUCTION_BID_INCREMENT);
         return;
+    }
 
     // price too low for next bid if not buyout
     if ((price < auction->buyout || auction->buyout == 0) &&
             price < auction->bid + AuctionEntry::CalculateAuctionOutBid(auction->bid))
     {
         //auction has already higher bid, client tests it!
+        //By leewheel 20261230 加价不足时向玩家返回明确错误码并记中文日志
+        LOG_INFO("entities.player.auctionhouse",
+            "拍卖行：玩家 [{}]（账号 {}）对拍卖 #{} 加价 {} 铜不足（当前竞价 {} 铜，买断价 {} 铜）。",
+            player->GetName(), GetAccountId(), auction->Id, price, auction->bid, auction->buyout);
+        SendAuctionCommandResult(auction->Id, AUCTION_PLACE_BID, ERR_AUCTION_BID_INCREMENT);
+        //End By leewheel
         return;
     }
 
     if (!player->HasEnoughMoney(price))
     {
         //you don't have enought money!, client tests!
-        //SendAuctionCommandResult(auction->auctionId, AUCTION_PLACE_BID, ???);
+        //By leewheel 20261230 金币不足时明确提示玩家并返回中文诊断日志
+        LOG_INFO("entities.player.auctionhouse",
+            "拍卖行：玩家 [{}]（账号 {}）购买拍卖 #{} 金币不足（需要 {} 铜，持有 {} 铜）。",
+            player->GetName(), GetAccountId(), auction->Id, price, player->GetMoney());
+        SendAuctionCommandResult(auction->Id, AUCTION_PLACE_BID, ERR_AUCTION_NOT_ENOUGHT_MONEY);
+        //End By leewheel
         return;
     }
+    //End By leewheel
 
     uint32 const moneyBeforeBid = player->GetMoney();
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
