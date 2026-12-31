@@ -100,6 +100,47 @@ AzerothCore 本身也是一份理解 MMORPG 服务端结构、游戏模拟器实
 - 请先阅读 [Contributor Covenant 行为准则](CODE_OF_CONDUCT.md) 与上游[贡献指南](https://www.azerothcore.org/wiki/contribute)；若使用 AI 代理参与开发，另见上游的 [AI Agentic Engineering 指南](https://www.azerothcore.org/wiki/agentic-engineering)。
 - 欢迎在 [CoA 社群 Discord](https://discord.gg/k7qpSndvW) 与 [AzerothCore Discord](https://discord.gg/gkt4y2x) 交流。觉得项目有用，请点一个 Star 帮助我们获得更多曝光。
 
+## 汉化组贡献者
+
+感谢以下成员参与本项目的汉化工作（头像来源：代码根目录 `qq/`，以名字命名）：
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="https://github.com/leewheel/azerothcore-wotlk-coa/blob/main/qq/lee.jpg?raw=true" width="72" height="72" alt="lee" /><br />
+      <b>lee</b><br />
+      QQ：664538382
+    </td>
+    <td align="center" width="33%">
+      <img src="https://github.com/leewheel/azerothcore-wotlk-coa/blob/main/qq/lrrry.gif?raw=true" width="72" height="72" alt="lrrry" /><br />
+      <b>lrrry</b><br />
+      QQ：398202852
+    </td>
+    <td align="center" width="33%">
+      <img src="https://github.com/leewheel/azerothcore-wotlk-coa/blob/main/qq/%E8%A5%BF%E7%93%9C.jpg?raw=true" width="72" height="72" alt="西瓜" /><br />
+      <b>西瓜</b><br />
+      QQ：87862345
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="https://github.com/leewheel/azerothcore-wotlk-coa/blob/main/qq/%E5%90%83%E5%90%83.jpg?raw=true" width="72" height="72" alt="吃吃" /><br />
+      <b>吃吃</b><br />
+      QQ：445919061
+    </td>
+    <td align="center" width="33%">
+      <img src="https://github.com/leewheel/azerothcore-wotlk-coa/blob/main/qq/Pray.jpg?raw=true" width="72" height="72" alt="Pray" /><br />
+      <b>Pray</b><br />
+      QQ：446062614
+    </td>
+    <td align="center" width="33%">
+      <img src="https://github.com/leewheel/azerothcore-wotlk-coa/blob/main/qq/leewheel.jpg?raw=true" width="72" height="72" alt="leewheel" /><br />
+      <b>leewheel</b><br />
+      QQ：17310212
+    </td>
+  </tr>
+</table>
+
 ## 上游、版权与致谢
 
 ### 许可证
