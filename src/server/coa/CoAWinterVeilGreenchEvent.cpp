@@ -296,6 +296,7 @@ public:
             { "spells",     HandleTuneSpells,     SEC_GAMEMASTER, Console::Yes },
             { "return",     HandleTuneReturn,     SEC_GAMEMASTER, Console::Yes },
             { "enable",     HandleTuneEnable,     SEC_GAMEMASTER, Console::Yes },
+            { "gift",       HandleTuneGift,       SEC_GAMEMASTER, Console::Yes },
         };
         static ChatCommandTable greenchTable =
         {
@@ -412,6 +413,21 @@ public:
         handler->PSendSysMessage("冬幕节期间绿皮怪留在冬泉谷：{}。",
             LoadSettings().enabled ? "是" : "否");
         //End By leewheel
+        return true;
+    }
+
+    static bool HandleTuneGift(ChatHandler* handler, Optional<uint32> days, Optional<uint32> hours)
+    {
+        if (days)
+            GiftPeriodOverride() = CoAGreench::GiftPeriodSeconds(*days, hours.value_or(0));
+        else
+            GiftPeriodOverride().reset();
+
+        int64 const seconds = LoadSettings().giftPeriodSeconds;
+        if (seconds)
+            handler->PSendSysMessage("Each character can earn the Greench's gift once every {} hours.", seconds / HOUR);
+        else
+            handler->PSendSysMessage("The Greench's gift has no lockout.");
         return true;
     }
 

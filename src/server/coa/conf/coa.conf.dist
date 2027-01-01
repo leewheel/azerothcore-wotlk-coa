@@ -1636,10 +1636,18 @@ CoA.WinterVeilGreench.RespawnMinutes = 60
 CoA.WinterVeilGreench.Arena = "1 6514.18 -3990.95 658.42 1.38"
 # GreatfatherWinter：圣诞老人站立的位置，格式「x y z 朝向」。
 CoA.WinterVeilGreench.GreatfatherWinter = "6523.51 -3943.39 658.56 4.47"
-# GiftPeriodDays：礼物重置周期（天）；每个角色每周期可领一次礼物。
+# GiftPeriodDays, GiftPeriodHours：礼物重置周期（天+小时相加）；每个角色每周期可领一次礼物。
+# 例 Days=1、Hours=12 即每 36 小时重置。两项都设 0 表示关闭锁定：每次击败都给礼物，
+# 仅由 RespawnMinutes 限制频率。
+#By leewheel 20270102 吸收上游新增 GiftPeriodHours / GiftItems 条目，注释保留中文（上游 20261215 原注释已汉化，此处为合并后扩展）
 CoA.WinterVeilGreench.GiftPeriodDays = 2
+CoA.WinterVeilGreench.GiftPeriodHours = 0
 # GiftPeriodStart：首个礼物周期的起始日，格式「年 月 日」（服务器时间，从午夜起算）。
 CoA.WinterVeilGreench.GiftPeriodStart = "2026 12 15"
+# GiftItems：击败格林奇后每位合格玩家获得的礼物，格式「物品:数量 物品:数量 ...」。默认：
+# 1 件绿皮怪归还的礼物（9426001）和 500 市集代币（975001）。加 1414502:100 即 100 个凯旋徽记。
+# 装不进背包的物品改为邮件寄送。留空则不给。
+CoA.WinterVeilGreench.GiftItems = "9426001:1 975001:500"
 # TreeDistance：竞技场中心到四棵冬幕节树的距离（码）。雪橇绕树外 8 码转圈，
 # 并在开怪前绕树外 25 码巡逻。
 CoA.WinterVeilGreench.TreeDistance = 50
