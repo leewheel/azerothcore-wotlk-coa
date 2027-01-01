@@ -224,7 +224,7 @@ constexpr PlayableClass PlayableClasses[] =
     { 27, "阳光牧师",        "|cffffb240", "SUNCLERIC" },
     { 28, "工匠师",          "|cffd9d9d9", "TINKER" },
     { 32, "符文大师",        "|cff40c7eb", "SPIRITMAGE" },
-    { 31, "原始主义者",      "|cffe38c59", "WILDWALKER" },
+    { 31, "仪祭师",          "|cffe38c59", "WILDWALKER" }, //By leewheel 20270102 职业译名统一：原始主义者 → 仪祭师
     { 30, "收割者",          "|cff0a876b", "REAPER" },
     { 29, "毒法师",          "|cff6ba600", "PROPHET" },
     { 22, "时空法师",        "|cffffed4a", "CHRONOMANCER" },
