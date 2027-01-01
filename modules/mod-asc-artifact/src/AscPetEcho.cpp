@@ -100,6 +100,23 @@ namespace
         void MoveInLineOfSight(Unit* /*who*/) override { }
         void AttackedBy(Unit* /*attacker*/) override { }
 
+        //By leewheel 20270101 bug_344：镜像不按怪物那套「脱战回家」走。寻路一时失败会触发核心 10 秒躲避计时，
+        // 默认处理是 EnterEvadeMode→CombatStop 清目标→MoveFollow 回主人脚边，然后整场战斗都在主人身边站着不动（玩家说的「看戏」）。
+        // 这里只清掉「不可抵达」标记并重新挂追击，目标本身不丢。
+        void EvadeTimerExpired() override
+        {
+            me->SetCannotReachTarget();
+            if (!me->IsInEvadeMode())
+            {
+                if (Unit* victim = me->GetVictim())
+                    if (victim->IsAlive())
+                        me->GetMotionMaster()->MoveChase(victim);
+                return;
+            }
+            CreatureAI::EvadeTimerExpired();
+        }
+        //End By leewheel
+
         void UpdateAI(uint32 diff) override
         {
             if (!_firstTick)
@@ -110,6 +127,13 @@ namespace
                     me->GetGUID().ToString(), me->IsSummon() ? "yes" : "no",
                     o ? o->GetName() : "null");
             }
+
+            //By leewheel 20270101 bug_344：镜像按「玩家宠物」的语义运行，不参与 NPC 的呼叫支援。
+            // 镜像 IsControlledByPlayer() 为 false，Unit::Attack 会走 NPC 分支触发 CallAssistance + 周期协助，
+            // 把附近的 NPC 卷进战斗；这里每拍把协助开关压住。
+            me->SetNoCallAssistance(true);
+            me->SetAssistanceTimer(0);
+            //End By leewheel
             for (auto itr = _cooldowns.begin(); itr != _cooldowns.end();)
             {
                 if (itr->second <= diff)
@@ -154,6 +178,14 @@ namespace
                 me->AttackStop();
                 AttackStart(target);
             }
+            //By leewheel 20270101 bug_344：已经有目标却没在追（例如跟随/脱战切换后只剩受害者住），
+            // Unit::Attack 对同一目标第二次调用会直接返回 false 导致 MoveChase 不再挂上，这里补一次追击。
+            else if (!me->IsWithinMeleeRange(target) &&
+                     me->GetMotionMaster()->GetCurrentMovementGeneratorType() != CHASE_MOTION_TYPE)
+            {
+                me->GetMotionMaster()->MoveChase(target);
+            }
+            //End By leewheel
 
             DoMeleeAttackIfReady();
 
@@ -192,33 +224,58 @@ namespace
          */
         Unit* PickTarget(Player* owner)
         {
+            Unit* target = nullptr;
+
+            // 1) 主人平砍的目标
             if (Unit* v = owner->GetVictim())
                 if (v->IsAlive() && me->CanSeeOrDetect(v))
-                    return v;
+                    target = v;
 
-            if (Unit* v = me->GetVictim())
-                if (v->IsAlive() && me->IsWithinDistInMap(v, ECHO_LEASH_DIST))
-                    return v;
+            //By leewheel 20270101 bug_344：本体宠物正在打的目标才是「主人在打谁」最可靠的口径。
+            // 玩家用远程/法术输出、或只给宠物下了攻击指令时 owner->GetVictim() 一直为空，
+            // 老逻辑五档全落空 → 返回 null → AttackStop + MoveFollow 回主人脚边站着（玩家反馈的「看戏」，日志整场只抢到过两次目标）。
+            if (!target)
+                if (Pet* pet = owner->GetPet())
+                    if (Unit* v = pet->GetVictim())
+                        if (v->IsAlive() && me->CanSeeOrDetect(v))
+                            target = v;
+            //End By leewheel
 
-            if (Unit* a = owner->getAttackerForHelper())
-                if (a->IsAlive() && me->CanSeeOrDetect(a))
-                    return a;
+            // 2) 自己当前的目标
+            if (!target)
+                if (Unit* v = me->GetVictim())
+                    if (v->IsAlive() && me->IsWithinDistInMap(v, ECHO_LEASH_DIST))
+                        target = v;
 
-            if (Unit* a = me->getAttackerForHelper())
-                if (a->IsAlive())
-                    return a;
+            // 3) 正在打主人的人
+            if (!target)
+                if (Unit* a = owner->getAttackerForHelper())
+                    if (a->IsAlive() && me->CanSeeOrDetect(a))
+                        target = a;
 
-            if (owner->IsInCombat())
+            // 4) 正在打自己的人
+            if (!target)
+                if (Unit* a = me->getAttackerForHelper())
+                    if (a->IsAlive())
+                        target = a;
+
+            // 5) 主人战斗中，身边 30 码内正在战斗的敌对目标
+            if (!target && owner->IsInCombat())
             {
                 Unit* found = nullptr;
                 Acore::NearestAttackableUnitInObjectRangeCheck check(owner, me, 30.0f);
                 Acore::UnitLastSearcher<Acore::NearestAttackableUnitInObjectRangeCheck> searcher(owner, found, check);
                 Cell::VisitObjects(owner, searcher, 30.0f);
                 if (found && found->IsAlive() && found->IsInCombat())
-                    return found;
+                    target = found;
             }
 
-            return nullptr;
+            //By leewheel 20270101 bug_344：兜底——绝不能把主人本人、镜像自己或主人的友方（本体宠物/别的召唤物）当目标
+            if (target && (target == owner || target == me || target->IsFriendlyTo(owner)))
+                target = nullptr;
+            //End By leewheel
+
+            return target;
         }
 
         // 和 PetAI 完全一致的放法：canAutoCast 过了才真正 prepare，冷却记在生物身上
@@ -257,6 +314,13 @@ namespace
                 Unit* castTarget = info->IsPositive() ? me : victim;
                 if (!castTarget || !castTarget->IsAlive())
                     continue;
+
+                //By leewheel 20270101 bug_344：负面技能绝不能落在主人本人、镜像自己或主人的友方身上
+                //（玩家反馈使用 GM 召唤的宠物做镜像时，镜像偶发「反而攻击我」）
+                if (!info->IsPositive() &&
+                    (castTarget == owner || castTarget == me || castTarget->IsFriendlyTo(owner)))
+                    continue;
+                //End By leewheel
 
                 Spell* spell = new Spell(me, info, TRIGGERED_NONE);
                 spell->LoadScripts();
@@ -569,4 +633,9 @@ void AscPetEchoMgr::SyncEcho(Pet* pet, Creature* echo)
 
     // 阵营/玩家控制标记每秒再对齐一次，防止被别的东西改回去
     MirrorBattleFlags(pet, echo);
+
+    //By leewheel 20270101 bug_344：镜像按玩家宠物语义运行，不呼叫周围 NPC 支援、不参与周期协助
+    echo->SetNoCallAssistance(true);
+    echo->SetAssistanceTimer(0);
+    //End By leewheel
 }
