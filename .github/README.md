@@ -139,6 +139,18 @@ AzerothCore 本身也是一份理解 MMORPG 服务端结构、游戏模拟器实
       QQ：&nbsp;17310212
     </td>
   </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="https://github.com/leewheel/azerothcore-wotlk-coa/blob/main/qq/xfx.gif?raw=true" width="72" height="72" alt="xfx" /><br />
+      <b>xfx</b><br />
+      QQ：&nbsp;2732921701
+    </td>
+    <td align="center" width="33%">
+      <img src="https://github.com/leewheel/azerothcore-wotlk-coa/blob/main/qq/devilpush.jpg?raw=true" width="72" height="72" alt="devilpush" /><br />
+      <b>devilpush</b><br />
+      QQ：&nbsp;2233782780
+    </td>
+  </tr>
 </table>
 
 同样感谢踊跃提交BUG的各位玩家，我们的进步离不开你们的参与
